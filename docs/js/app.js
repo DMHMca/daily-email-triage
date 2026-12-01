@@ -4,18 +4,18 @@
  * Mode: Strict Draft-Only (No Send UI, No Send Scope, Blank-by-Default Notes & Drafts)
  */
 
-import { ALLOWED_GMAIL_SCOPES } from './safety.js?v=2.3';
-import { triageThreads } from './triage-engine.js?v=2.3';
-import { produceBritishDraft } from './british-drafter.js?v=2.3';
-import { buildDemoRawThreads } from './demo-data.js?v=2.3';
-import { SafeGmailClient } from './gmail-client.js?v=2.3';
+import { ALLOWED_GMAIL_SCOPES } from './safety.js?v=2.4';
+import { triageThreads } from './triage-engine.js?v=2.4';
+import { produceBritishDraft } from './british-drafter.js?v=2.4';
+import { buildDemoRawThreads } from './demo-data.js?v=2.4';
+import { SafeGmailClient } from './gmail-client.js?v=2.4';
 import {
   loadWorkspaceState,
   saveWorkspaceState,
   mergeTriagedThreads,
   buildDraftsExportText,
-} from './storage.js?v=2.3';
-import { BritishDictationController, isSpeechRecognitionSupported } from './speech.js?v=2.3';
+} from './storage.js?v=2.4';
+import { BritishDictationController, isSpeechRecognitionSupported } from './speech.js?v=2.4';
 
 const gmailClient = new SafeGmailClient();
 const dictation = new BritishDictationController();
@@ -553,6 +553,17 @@ function createEmailCard(thread) {
     );
   });
 
+  async function syncHandledLabel(t) {
+    const clientId = state?.settings?.googleClientId;
+    if (!clientId || !t?.threadId || String(t.threadId).startsWith('demo-')) return;
+    const handled = t.status === 'no_action' || t.status === 'archived';
+    try {
+      await gmailClient.setThreadHandledLabel({ clientId, threadId: t.threadId, handled });
+    } catch (err) {
+      console.warn('Could not sync TriMail/Handled label:', err);
+    }
+  }
+
   noActionBtn.addEventListener('click', async () => {
     if (dictation.activeThreadId === thread.threadId) dictation.stop();
     thread.status = thread.status === 'no_action' ? 'active' : 'no_action';
@@ -562,6 +573,7 @@ function createEmailCard(thread) {
       thread.status === 'no_action' ? 'Marked No Action Required.' : 'Returned to All Active.',
       'info'
     );
+    await syncHandledLabel(thread);
   });
 
   archiveBtn.addEventListener('click', async () => {
@@ -573,6 +585,7 @@ function createEmailCard(thread) {
       thread.status === 'archived' ? 'Marked Handled / Archived.' : 'Reopened in All Active.',
       'info'
     );
+    await syncHandledLabel(thread);
   });
 
   card.append(header, summaryBox, notesGroup, draftGroup, actionsBar);

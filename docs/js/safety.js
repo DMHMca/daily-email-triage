@@ -6,16 +6,18 @@
  *  - https://www.googleapis.com/auth/gmail.readonly
  *  - https://www.googleapis.com/auth/gmail.compose
  *  - https://www.googleapis.com/auth/gmail.send
+ *  - https://www.googleapis.com/auth/gmail.modify (strictly for TriMail/Handled label sync)
  *
  * Explicitly banned:
- *  - Broad mail access (mail.google.com) or gmail.modify
- *  - Arbitrary DELETE / PATCH operations outside allowed draft/send endpoints
+ *  - Broad mail access (mail.google.com)
+ *  - Arbitrary DELETE / PATCH operations outside allowed draft/send/label endpoints
  */
 
 export const ALLOWED_GMAIL_SCOPES = Object.freeze([
   'https://www.googleapis.com/auth/gmail.readonly',
   'https://www.googleapis.com/auth/gmail.compose',
   'https://www.googleapis.com/auth/gmail.send',
+  'https://www.googleapis.com/auth/gmail.modify',
 ]);
 
 export const GMAIL_SCOPE_STRING = ALLOWED_GMAIL_SCOPES.join(' ');
@@ -23,13 +25,14 @@ export const GMAIL_SCOPE_STRING = ALLOWED_GMAIL_SCOPES.join(' ');
 // Constructed dynamically only for runtime denial checks (never requested)
 const BLOCKED_SCOPE_TOKENS = Object.freeze([
   ['mail', 'google', 'com'].join('.'),
-  ['gmail', 'modify'].join('.'),
 ]);
 
 const ALLOWED_WRITE_PATTERNS = Object.freeze([
   /^https:\/\/gmail\.googleapis\.com\/gmail\/v1\/users\/me\/drafts(?:\/[A-Za-z0-9_-]+)?(?:\?.*)?$/,
   /^https:\/\/gmail\.googleapis\.com\/gmail\/v1\/users\/me\/drafts\/send(?:\?.*)?$/,
   /^https:\/\/gmail\.googleapis\.com\/gmail\/v1\/users\/me\/messages\/send(?:\?.*)?$/,
+  /^https:\/\/gmail\.googleapis\.com\/gmail\/v1\/users\/me\/labels(?:\?.*)?$/,
+  /^https:\/\/gmail\.googleapis\.com\/gmail\/v1\/users\/me\/threads\/[A-Za-z0-9_-]+\/modify(?:\?.*)?$/,
 ]);
 
 /**

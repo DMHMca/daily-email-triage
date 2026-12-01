@@ -22,20 +22,20 @@ import { mergeTriagedThreads, buildDraftsExportText } from '../docs/js/storage.j
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
 
-test('Safety: Allowed scopes are gmail.readonly, gmail.compose, and gmail.send', () => {
+test('Safety: Allowed scopes are gmail.readonly, gmail.compose, gmail.send, and gmail.modify', () => {
   assert.deepEqual([...ALLOWED_GMAIL_SCOPES], [
     'https://www.googleapis.com/auth/gmail.readonly',
     'https://www.googleapis.com/auth/gmail.compose',
     'https://www.googleapis.com/auth/gmail.send',
+    'https://www.googleapis.com/auth/gmail.modify',
   ]);
   assert.equal(assertSafeScopeString(GMAIL_SCOPE_STRING), true);
 
   const fullScope = `https://${['mail', 'google', 'com'].join('.')}/`;
   assert.throws(() => assertSafeScopeString(fullScope), /Forbidden OAuth scope/);
-  assert.throws(() => assertSafeScopeString('https://www.googleapis.com/auth/gmail.modify'), /Forbidden OAuth scope/);
 });
 
-test('Safety: Gmail API runtime guard allows read, drafts, and send, and blocks DELETE or broad writes', () => {
+test('Safety: Gmail API runtime guard allows read, drafts, send, and label sync, and blocks DELETE or broad writes', () => {
   assert.equal(
     assertSafeGmailEndpoint('GET', 'https://gmail.googleapis.com/gmail/v1/users/me/threads?q=newer_than:7d'),
     true
@@ -54,6 +54,14 @@ test('Safety: Gmail API runtime guard allows read, drafts, and send, and blocks 
   );
   assert.equal(
     assertSafeGmailEndpoint('POST', 'https://gmail.googleapis.com/gmail/v1/users/me/drafts/send'),
+    true
+  );
+  assert.equal(
+    assertSafeGmailEndpoint('POST', 'https://gmail.googleapis.com/gmail/v1/users/me/labels'),
+    true
+  );
+  assert.equal(
+    assertSafeGmailEndpoint('POST', 'https://gmail.googleapis.com/gmail/v1/users/me/threads/abc123/modify'),
     true
   );
 

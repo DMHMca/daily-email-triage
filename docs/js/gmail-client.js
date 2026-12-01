@@ -8,8 +8,10 @@
  * Strictly NO email-sending capability anywhere in this client.
  */
 
-import { GMAIL_SCOPE_STRING, assertSafeGmailEndpoint, assertSafeScopeString } from './safety.js?v=2.3';
-import { triageThreads, ROLLING_WINDOW_DAYS } from './triage-engine.js?v=2.3';
+import { GMAIL_SCOPE_STRING, assertSafeGmailEndpoint, assertSafeScopeString } from './safety.js?v=2.4';
+import { triageThreads, ROLLING_WINDOW_DAYS } from './triage-engine.js?v=2.4';
+
+export const TRIMAIL_HANDLED_LABEL = 'TriMail/Handled';
 
 const GMAIL_API_BASE = 'https://gmail.googleapis.com/gmail/v1/users/me';
 
@@ -90,6 +92,7 @@ export class SafeGmailClient {
     this.userEmail = '';
     this.clientId = '';
     this.tokenClient = null;
+    this.handledLabelId = '';
   }
 
   isSignedIn() {
@@ -461,5 +464,50 @@ export class SafeGmailClient {
       threadId: sent.threadId || threadId,
       sentAt: new Date().toISOString(),
     };
+  }
+
+  /**
+   * Finds or creates the TriMail/Handled label in Gmail so handled/no-action state syncs across devices.
+   */
+  async ensureHandledLabelId(clientId) {
+    await this.ensureAuthorized(clientId, { interactive: true });
+    if (this.handledLabelId) return this.handledLabelId;
+
+    const listResp = await this.safeFetch('/labels');
+    const labels = Array.isArray(listResp?.labels) ? listResp.labels : [];
+    const existing = labels.find(
+      (l) => String(l.name || '').toLowerCase() === TRIMAIL_HANDLED_LABEL.toLowerCase()
+    );
+    if (existing?.id) {
+      this.handledLabelId = existing.id;
+      return this.handledLabelId;
+    }
+
+    const created = await this.safeFetch('/labels', {
+      method: 'POST',
+      body: JSON.stringify({
+        name: TRIMAIL_HANDLED_LABEL,
+        labelListVisibility: 'labelShow',
+        messageListVisibility: 'show',
+      }),
+    });
+    this.handledLabelId = created.id || '';
+    return this.handledLabelId;
+  }
+
+  /**
+   * Adds or removes the TriMail/Handled label on a thread while leaving INBOX completely untouched.
+   */
+  async setThreadHandledLabel({ clientId, threadId, handled }) {
+    if (!threadId || String(threadId).startsWith('demo-')) return false;
+    const labelId = await this.ensureHandledLabelId(clientId);
+    if (!labelId) return false;
+
+    const body = handled ? { addLabelIds: [labelId] } : { removeLabelIds: [labelId] };
+    await this.safeFetch(`/threads/${encodeURIComponent(threadId)}/modify`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
+    return true;
   }
 }
