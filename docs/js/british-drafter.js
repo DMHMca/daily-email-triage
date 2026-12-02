@@ -119,6 +119,40 @@ export function buildSalutation(senderName = '', senderEmail = '') {
   return 'Dear Sir or Madam,';
 }
 
+const SALUTATION_START_RE = /^(?:dear|hi|hello|hey|good\s+(?:morning|afternoon|evening))\b/i;
+const SIGNOFF_END_RE = /(?:kind\s+regards|best\s+regards|warm\s+regards|best\s+wishes|regards|yours\s+(?:sincerely|faithfully)|sincerely|many\s+thanks|thanks)[,.!]?\s*(?:\n.*)?$/i;
+
+/**
+ * Ensures a draft reply has an appropriate British English greeting and sign-off signature.
+ * Leaves any existing greeting or sign-off intact.
+ */
+export function ensureGreetingAndSignature(
+  bodyText = '',
+  { senderName = '', senderEmail = '', signOffName = 'David McAughtry' } = {}
+) {
+  const trimmed = String(bodyText || '').trim();
+  if (!trimmed) return '';
+
+  const cleanSignOff = String(signOffName || '').trim() || 'David McAughtry';
+  let result = trimmed;
+
+  if (!SALUTATION_START_RE.test(result)) {
+    const salutation = buildSalutation(senderName, senderEmail);
+    result = `${salutation}\n\n${result}`;
+  }
+
+  const tail = result.slice(-160);
+  const alreadySignedOff =
+    SIGNOFF_END_RE.test(tail) ||
+    tail.toLowerCase().endsWith(cleanSignOff.toLowerCase());
+
+  if (!alreadySignedOff) {
+    result = `${result}\n\nKind regards,\n${cleanSignOff}`;
+  }
+
+  return result;
+}
+
 function polishNoteLine(rawLine) {
   let line = toBritishSpelling(rawLine)
     .replace(/^[-*•\d.)]+\s*/, '')

@@ -16,6 +16,7 @@ import {
   composeLocalBritishDraft,
   toBritishSpelling,
   buildSalutation,
+  ensureGreetingAndSignature,
 } from '../docs/js/british-drafter.js';
 import { mergeTriagedThreads, buildDraftsExportText } from '../docs/js/storage.js';
 
@@ -210,6 +211,19 @@ test('British English Drafter: Refuses blank notes and produces plain polite UK 
   assert.match(draft, /Please accept my apologies for delay\./);
   assert.match(draft, /I am available Thursday 10:30 for call\./);
   assert.match(draft, /Kind regards,\nDavid McAughtry$/);
+
+  const wrapped = ensureGreetingAndSignature('Please delay my shipment by 10 days.', {
+    senderName: 'Rave Coffee',
+    senderEmail: 'hello@ravecoffee.co.uk',
+    signOffName: 'David McAughtry',
+  });
+  assert.match(wrapped, /^Dear Rave Coffee Team,\n\nPlease delay my shipment by 10 days\.\n\nKind regards,\nDavid McAughtry$/);
+
+  const alreadyWrapped = 'Hi Sarah,\n\nThursday at 10:30 works.\n\nBest wishes,\nDavid';
+  assert.equal(
+    ensureGreetingAndSignature(alreadyWrapped, { senderName: 'Sarah Jenkins', signOffName: 'David McAughtry' }),
+    alreadyWrapped
+  );
 });
 
 test('Storage merge & export: Preserves user work across syncs and exports non-empty drafts only', () => {

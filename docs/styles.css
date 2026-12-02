@@ -1,26 +1,28 @@
 :root {
-  --bg: #f6f4ee;
+  --bg: #f5f2eb;
   --surface: #ffffff;
-  --surface-muted: #f0ede4;
-  --border: #dfd9cb;
-  --border-strong: #c8c0ae;
-  --ink: #1b242c;
-  --ink-secondary: #4e5b66;
-  --ink-muted: #6c7782;
-  --primary: #1f4e5f;
-  --primary-hover: #173d4b;
-  --primary-soft: #e6f0f3;
-  --safe: #1f6b48;
-  --safe-soft: #e6f4ec;
-  --pending: #9a5b13;
+  --surface-muted: #ece7dc;
+  --border: #e3ddd0;
+  --border-strong: #cdc5b4;
+  --ink: #172026;
+  --ink-secondary: #48545e;
+  --ink-muted: #6f7a84;
+  --primary: #143d46;
+  --primary-hover: #0e2e36;
+  --primary-soft: #e4eff1;
+  --safe: #1b6543;
+  --safe-soft: #e3f3eb;
+  --pending: #a35e14;
   --pending-soft: #fdf2e3;
   --danger: #a63429;
   --danger-soft: #fcebe9;
-  --radius-lg: 16px;
-  --radius-md: 11px;
-  --radius-sm: 8px;
-  --shadow-card: 0 2px 10px rgba(27, 36, 44, 0.05);
-  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --radius-lg: 18px;
+  --radius-md: 12px;
+  --radius-sm: 9px;
+  --shadow-card: 0 1px 2px rgba(23, 32, 38, 0.04), 0 8px 24px -10px rgba(23, 32, 38, 0.08);
+  --shadow-card-hover: 0 2px 6px rgba(23, 32, 38, 0.06), 0 14px 32px -12px rgba(23, 32, 38, 0.12);
+  --font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-serif: "Fraunces", Georgia, "Times New Roman", serif;
 }
 
 *,
@@ -85,10 +87,12 @@ body {
 
 .app-title {
   margin: 0;
-  font-size: 1.25rem;
+  font-family: var(--font-serif);
+  font-size: 1.48rem;
   font-weight: 700;
-  letter-spacing: -0.02em;
+  letter-spacing: -0.025em;
   color: var(--ink);
+  line-height: 1.15;
 }
 
 .app-subtitle {
@@ -236,11 +240,17 @@ body {
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
-  padding: 16px;
+  padding: 20px 22px;
   box-shadow: var(--shadow-card);
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 16px;
+  transition: box-shadow 0.2s ease, border-color 0.2s ease;
+}
+
+.email-card:hover {
+  border-color: var(--border-strong);
+  box-shadow: var(--shadow-card-hover);
 }
 
 .email-card.status-pending {
@@ -253,18 +263,19 @@ body {
 
 .card-header {
   display: flex;
-  gap: 12px;
+  gap: 14px;
   align-items: flex-start;
 }
 
 .sender-avatar {
-  flex: 0 0 42px;
-  height: 42px;
-  border-radius: 12px;
-  background: var(--primary-soft);
+  flex: 0 0 44px;
+  height: 44px;
+  border-radius: 13px;
+  background: linear-gradient(135deg, #e4eff1 0%, #d4e5e9 100%);
   color: var(--primary);
+  border: 1px solid rgba(20, 61, 70, 0.12);
   font-weight: 700;
-  font-size: 0.92rem;
+  font-size: 0.94rem;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -305,17 +316,21 @@ body {
 
 .email-subject {
   margin: 6px 0 0;
-  font-size: 1.05rem;
-  line-height: 1.35;
+  font-family: var(--font-serif);
+  font-size: 1.14rem;
+  font-weight: 600;
+  line-height: 1.32;
+  letter-spacing: -0.01em;
   color: var(--ink);
 }
 
 /* Summary Box */
 .summary-box {
-  background: var(--bg);
+  background: linear-gradient(180deg, #f9f7f2 0%, #f5f2eb 100%);
   border: 1px solid var(--border);
+  border-left: 3px solid var(--primary);
   border-radius: var(--radius-md);
-  padding: 12px 13px;
+  padding: 13px 15px;
 }
 
 .summary-label {
@@ -395,8 +410,48 @@ body {
   box-shadow: 0 0 0 3px rgba(31, 78, 95, 0.15);
 }
 
+.notes-input {
+  min-height: 108px;
+}
+
 .draft-output {
+  min-height: 240px;
+  padding: 14px 15px;
   background: #fcfbf8;
+  line-height: 1.62;
+  font-size: 0.97rem;
+}
+
+.draft-meta-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.btn-chip {
+  appearance: none;
+  border: 1px solid rgba(20, 61, 70, 0.22);
+  background: var(--primary-soft);
+  color: var(--primary);
+  font-family: inherit;
+  font-size: 0.74rem;
+  font-weight: 600;
+  padding: 4px 9px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.btn-chip:hover {
+  background: #d5e6ea;
+  border-color: rgba(20, 61, 70, 0.35);
+}
+
+.field-hint {
+  margin: 2px 0 0;
+  font-size: 0.77rem;
+  color: var(--ink-muted);
 }
 
 .dictation-interim {
@@ -537,8 +592,10 @@ body {
 .card-actions {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 8px;
-  padding-top: 4px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
 }
 
 .status-actions {

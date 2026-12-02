@@ -4,18 +4,18 @@
  * Mode: Strict Draft-Only (No Send UI, No Send Scope, Blank-by-Default Notes & Drafts)
  */
 
-import { ALLOWED_GMAIL_SCOPES } from './safety.js?v=2.4';
-import { triageThreads } from './triage-engine.js?v=2.4';
-import { produceBritishDraft } from './british-drafter.js?v=2.4';
-import { buildDemoRawThreads } from './demo-data.js?v=2.4';
-import { SafeGmailClient } from './gmail-client.js?v=2.4';
+import { ALLOWED_GMAIL_SCOPES } from './safety.js?v=2.5';
+import { triageThreads } from './triage-engine.js?v=2.5';
+import { produceBritishDraft, buildSalutation, ensureGreetingAndSignature } from './british-drafter.js?v=2.5';
+import { buildDemoRawThreads } from './demo-data.js?v=2.5';
+import { SafeGmailClient } from './gmail-client.js?v=2.5';
 import {
   loadWorkspaceState,
   saveWorkspaceState,
   mergeTriagedThreads,
   buildDraftsExportText,
-} from './storage.js?v=2.4';
-import { BritishDictationController, isSpeechRecognitionSupported } from './speech.js?v=2.4';
+} from './storage.js?v=2.5';
+import { BritishDictationController, isSpeechRecognitionSupported } from './speech.js?v=2.5';
 
 const gmailClient = new SafeGmailClient();
 const dictation = new BritishDictationController();
@@ -266,8 +266,10 @@ function createEmailCard(thread) {
   const notesInput = document.createElement('textarea');
   notesInput.id = notesId;
   notesInput.className = 'field-textarea notes-input';
-  notesInput.rows = 3;
+  notesInput.rows = 4;
   notesInput.lang = 'en-GB';
+  notesInput.spellcheck = true;
+  notesInput.autocapitalize = 'sentences';
   notesInput.placeholder = 'Tap Dictate (en-GB) or type brief notes for your reply…';
   notesInput.value = thread.notes || '';
   notesInput.addEventListener('input', () => {
@@ -290,18 +292,30 @@ function createEmailCard(thread) {
   draftLabel.className = 'field-label';
   draftLabel.textContent = 'Draft Reply (British English)';
 
+  const draftMetaRight = document.createElement('div');
+  draftMetaRight.className = 'draft-meta-right';
+
+  const insertWrapBtn = document.createElement('button');
+  insertWrapBtn.type = 'button';
+  insertWrapBtn.className = 'btn-chip';
+  insertWrapBtn.textContent = '+ Greeting & Sign-off';
+  insertWrapBtn.title = 'Add greeting and signature (also added automatically when sending)';
+
   const draftBadge = document.createElement('span');
   draftBadge.className = 'draft-status-badge';
   updateDraftBadge(draftBadge, thread);
 
-  draftLabelRow.append(draftLabel, draftBadge);
+  draftMetaRight.append(insertWrapBtn, draftBadge);
+  draftLabelRow.append(draftLabel, draftMetaRight);
 
   const draftInput = document.createElement('textarea');
   draftInput.id = draftId;
   draftInput.className = 'field-textarea draft-output';
-  draftInput.rows = 6;
+  draftInput.rows = 10;
   draftInput.lang = 'en-GB';
-  draftInput.placeholder = 'Remains blank until you add notes and tap Produce Draft.';
+  draftInput.spellcheck = true;
+  draftInput.autocapitalize = 'sentences';
+  draftInput.placeholder = 'Type your reply directly or tap Produce Draft. Greeting & signature are added automatically on send.';
   draftInput.value = thread.draft || '';
   draftInput.addEventListener('input', () => {
     thread.draft = draftInput.value;
@@ -309,7 +323,11 @@ function createEmailCard(thread) {
     schedulePersist();
   });
 
-  draftGroup.append(draftLabelRow, draftInput);
+  const draftHint = document.createElement('p');
+  draftHint.className = 'field-hint';
+  draftHint.textContent = 'Spellcheck enabled (en-GB) · Greeting & signature are added automatically when saving or sending.';
+
+  draftGroup.append(draftLabelRow, draftInput, draftHint);
 
   // 5. Per-Thread Actions
   const actionsBar = document.createElement('div');
@@ -451,12 +469,48 @@ function createEmailCard(thread) {
     }
   });
 
-  saveDraftBtn.addEventListener('click', async () => {
-    const draftText = draftInput.value.trim();
-    if (!draftText) {
-      showToast('Generate a draft reply before saving to Gmail Drafts.', 'warn');
+  insertWrapBtn.addEventListener('click', () => {
+    const signOffName = state.settings.signOffName || 'David McAughtry';
+    const current = draftInput.value.trim();
+    if (!current) {
+      const greeting = buildSalutation(thread.senderName, thread.replyToEmail || thread.senderEmail);
+      const template = `${greeting}\n\n\n\nKind regards,\n${signOffName}`;
+      draftInput.value = template;
+      thread.draft = template;
+      renderStatusHeader();
+      schedulePersist();
+      draftInput.focus();
+      const cursorPos = greeting.length + 2;
+      draftInput.setSelectionRange(cursorPos, cursorPos);
       return;
     }
+
+    const wrapped = ensureGreetingAndSignature(current, {
+      senderName: thread.senderName,
+      senderEmail: thread.replyToEmail || thread.senderEmail,
+      signOffName,
+    });
+    draftInput.value = wrapped;
+    thread.draft = wrapped;
+    renderStatusHeader();
+    schedulePersist();
+    draftInput.focus();
+  });
+
+  saveDraftBtn.addEventListener('click', async () => {
+    const rawDraftText = draftInput.value.trim();
+    if (!rawDraftText) {
+      showToast('Generate or write a draft reply before saving to Gmail Drafts.', 'warn');
+      return;
+    }
+
+    const draftText = ensureGreetingAndSignature(rawDraftText, {
+      senderName: thread.senderName,
+      senderEmail: thread.replyToEmail || thread.senderEmail,
+      signOffName: state.settings.signOffName || 'David McAughtry',
+    });
+    draftInput.value = draftText;
+    thread.draft = draftText;
 
     if (state.mode !== 'gmail' || !state.settings.googleClientId) {
       showToast('Connect Gmail in Settings to save directly into your Gmail Drafts folder (draft-only, never sent).', 'warn');
@@ -495,11 +549,19 @@ function createEmailCard(thread) {
   });
 
   sendBtn.addEventListener('click', async () => {
-    const draftText = draftInput.value.trim();
-    if (!draftText) {
+    const rawDraftText = draftInput.value.trim();
+    if (!rawDraftText) {
       showToast('Generate or write a reply before sending.', 'warn');
       return;
     }
+
+    const draftText = ensureGreetingAndSignature(rawDraftText, {
+      senderName: thread.senderName,
+      senderEmail: thread.replyToEmail || thread.senderEmail,
+      signOffName: state.settings.signOffName || 'David McAughtry',
+    });
+    draftInput.value = draftText;
+    thread.draft = draftText;
 
     if (state.mode !== 'gmail' || !state.settings.googleClientId) {
       showToast('Connect Gmail in Settings to send emails.', 'warn');
