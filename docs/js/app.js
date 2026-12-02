@@ -1,27 +1,28 @@
 /**
- * Daily Email Triage & Draft Workspace — Main PWA Controller
+ * Tri-Mail — Material Design 3 List-Detail PWA Controller
  * Owner: David McAughtry
- * Mode: Strict Draft-Only (No Send UI, No Send Scope, Blank-by-Default Notes & Drafts)
  */
 
-import { ALLOWED_GMAIL_SCOPES } from './safety.js?v=2.5';
-import { triageThreads } from './triage-engine.js?v=2.5';
-import { produceBritishDraft, buildSalutation, ensureGreetingAndSignature } from './british-drafter.js?v=2.5';
-import { buildDemoRawThreads } from './demo-data.js?v=2.5';
-import { SafeGmailClient } from './gmail-client.js?v=2.5';
+import { ALLOWED_GMAIL_SCOPES } from './safety.js?v=3.0';
+import { triageThreads } from './triage-engine.js?v=3.0';
+import { produceBritishDraft, buildSalutation, ensureGreetingAndSignature } from './british-drafter.js?v=3.0';
+import { buildDemoRawThreads } from './demo-data.js?v=3.0';
+import { SafeGmailClient } from './gmail-client.js?v=3.0';
 import {
   loadWorkspaceState,
   saveWorkspaceState,
   mergeTriagedThreads,
   buildDraftsExportText,
-} from './storage.js?v=2.5';
-import { BritishDictationController, isSpeechRecognitionSupported } from './speech.js?v=2.5';
+} from './storage.js?v=3.0';
+import { BritishDictationController, isSpeechRecognitionSupported } from './speech.js?v=3.0';
 
 const gmailClient = new SafeGmailClient();
 const dictation = new BritishDictationController();
 
 let state = null;
-let currentTab = 'active'; // 'active' | 'pending' | 'archived'
+let currentTab = 'active'; // 'active' | 'pending' | 'excluded' | 'done'
+let doneFilter = 'all'; // 'all' | 'no_action' | 'archived'
+let selectedThreadId = null;
 let isSyncing = false;
 let excludedFilterQuery = '';
 let showBulkExcluded = false;
@@ -29,6 +30,8 @@ let saveTimer = null;
 
 // DOM refs
 const el = {
+  listView: document.getElementById('listView'),
+  detailView: document.getElementById('detailView'),
   syncStatusText: document.getElementById('syncStatusText'),
   syncErrorBox: document.getElementById('syncErrorBox'),
   modeBanner: document.getElementById('modeBanner'),
@@ -37,12 +40,16 @@ const el = {
   settingsBtn: document.getElementById('settingsBtn'),
   updateAppBtn: document.getElementById('updateAppBtn'),
   tabButtons: Array.from(document.querySelectorAll('[data-tab]')),
+  doneSubBar: document.getElementById('doneSubBar'),
+  doneFilterButtons: Array.from(document.querySelectorAll('[data-done-filter]')),
   countActive: document.getElementById('count-active'),
   countPending: document.getElementById('count-pending'),
+  countExcluded: document.getElementById('count-excluded'),
+  countDoneAll: document.getElementById('count-done-all'),
   countNoAction: document.getElementById('count-no-action'),
   countArchived: document.getElementById('count-archived'),
   threadList: document.getElementById('threadList'),
-  excludedCountBadge: document.getElementById('excludedCountBadge'),
+  excludedView: document.getElementById('excludedView'),
   excludedSearchInput: document.getElementById('excludedSearchInput'),
   showBulkExcludedCheckbox: document.getElementById('showBulkExcludedCheckbox'),
   excludedList: document.getElementById('excludedList'),
@@ -140,7 +147,7 @@ function renderStatusHeader() {
     const setupAction = document.createElement('button');
     setupAction.type = 'button';
     setupAction.className = 'btn btn-inline';
-    setupAction.textContent = 'Connect Gmail (Read-Only + Drafts)';
+    setupAction.textContent = 'Connect Gmail';
     setupAction.addEventListener('click', openSettingsModal);
     el.modeBanner.append(textSpan, setupAction);
   } else {
@@ -151,74 +158,238 @@ function renderStatusHeader() {
   const pendingCount = state.threads.filter((t) => t.status === 'pending').length;
   const noActionCount = state.threads.filter((t) => t.status === 'no_action').length;
   const archivedCount = state.threads.filter((t) => t.status === 'archived').length;
+  const relevantExcludedCount = (state.excludedThreads || []).filter(
+    (item) => showBulkExcluded || !BULK_EXCLUDED_CATEGORIES.has(item.category)
+  ).length;
 
   el.countActive.textContent = String(activeCount);
   el.countPending.textContent = String(pendingCount);
+  el.countExcluded.textContent = String(relevantExcludedCount);
+  el.countDoneAll.textContent = String(noActionCount + archivedCount);
   el.countNoAction.textContent = String(noActionCount);
   el.countArchived.textContent = String(archivedCount);
 
   for (const btn of el.tabButtons) {
     const selected = btn.dataset.tab === currentTab;
     btn.classList.toggle('active', selected);
-    btn.setAttribute('aria-selected', String(selected));
+    if (btn.getAttribute('role') === 'tab') {
+      btn.setAttribute('aria-selected', String(selected));
+    }
   }
+
+  for (const chip of el.doneFilterButtons) {
+    chip.classList.toggle('active', chip.dataset.doneFilter === doneFilter);
+  }
+
+  el.doneSubBar.hidden = currentTab !== 'done';
 
   const nonEmptyDrafts = state.threads.filter((t) => String(t.draft || '').trim().length > 0).length;
   el.exportBtn.textContent = nonEmptyDrafts > 0 ? `Export Drafts (${nonEmptyDrafts})` : 'Export Drafts';
 }
 
-function createEmailCard(thread) {
-  const card = document.createElement('article');
-  card.className = `email-card status-${thread.status}`;
-  card.dataset.threadId = thread.threadId;
+async function syncHandledLabel(t) {
+  const clientId = state?.settings?.googleClientId;
+  if (!clientId || !t?.threadId || String(t.threadId).startsWith('demo-')) return;
+  const handled = t.status === 'no_action' || t.status === 'archived';
+  try {
+    await gmailClient.setThreadHandledLabel({ clientId, threadId: t.threadId, handled });
+  } catch (err) {
+    console.warn('Could not sync TriMail/Handled label:', err);
+  }
+}
 
-  // 1. Header: Avatar, Sender Name & Email, Date, Subject
-  const header = document.createElement('header');
-  header.className = 'card-header';
+function openDetail(threadId) {
+  selectedThreadId = threadId;
+  el.listView.hidden = true;
+  el.detailView.hidden = false;
+  renderDetailView();
+  window.scrollTo({ top: 0, behavior: 'instant' });
+  try {
+    if (!window.history.state || window.history.state.detail !== threadId) {
+      window.history.pushState({ detail: threadId }, '');
+    }
+  } catch {
+    // Ignore history errors in restricted contexts
+  }
+}
 
-  const avatar = document.createElement('div');
-  avatar.className = 'sender-avatar';
-  avatar.setAttribute('aria-hidden', 'true');
-  avatar.textContent = getInitials(thread.senderName);
+function closeDetail() {
+  if (dictation.activeThreadId) dictation.stop();
+  selectedThreadId = null;
+  el.detailView.hidden = true;
+  el.detailView.innerHTML = '';
+  el.listView.hidden = false;
+  renderAll();
+}
 
-  const meta = document.createElement('div');
-  meta.className = 'card-meta';
+async function promoteExcludedThread(item) {
+  let thread = state.threads.find((t) => t.threadId === item.threadId);
+  if (thread) {
+    thread.status = 'active';
+  } else {
+    thread = {
+      threadId: item.threadId,
+      latestMessageId: item.latestMessageId || '',
+      messageIdHeader: item.messageIdHeader || '',
+      referencesHeader: item.referencesHeader || '',
+      senderName: item.senderName || item.senderEmail || 'Unknown sender',
+      senderEmail: item.senderEmail || '',
+      replyToEmail: item.senderEmail || '',
+      toRaw: '',
+      ccRaw: '',
+      subject: item.subject || '(No subject)',
+      dateIso: item.dateIso || new Date().toISOString(),
+      dateMs: item.dateMs || Date.now(),
+      summary: item.reason ? `Promoted from Excluded (${item.category}): ${item.reason}` : item.subject,
+      snippet: item.snippet || '',
+      bodyPreview: item.bodyPreview || '',
+      status: 'active',
+      notes: '',
+      draft: '',
+      gmailDraftId: '',
+      gmailDraftSavedAt: '',
+    };
+    state.threads.unshift(thread);
+  }
 
-  const senderRow = document.createElement('div');
-  senderRow.className = 'sender-row';
+  state.excludedThreads = (state.excludedThreads || []).filter((e) => e.threadId !== item.threadId);
+  currentTab = 'active';
+  await persistNow();
+  showToast(`Moved "${thread.senderName}" to Active — ready to reply.`, 'success');
+  openDetail(thread.threadId);
+}
 
-  const senderName = document.createElement('span');
-  senderName.className = 'sender-name';
-  senderName.textContent = thread.senderName;
+function createEmailListRow(thread) {
+  const row = document.createElement('button');
+  row.type = 'button';
+  row.className = 'm3-email-row';
+  row.dataset.threadId = thread.threadId;
+
+  const top = document.createElement('div');
+  top.className = 'm3-row-top';
+
+  const sender = document.createElement('span');
+  sender.className = 'm3-row-sender';
+  sender.textContent = thread.senderName || thread.senderEmail || 'Unknown sender';
 
   const dateSpan = document.createElement('time');
-  dateSpan.className = 'email-date';
+  dateSpan.className = 'm3-row-date';
   dateSpan.dateTime = thread.dateIso;
   dateSpan.textContent = formatUkDateTime(thread.dateIso);
 
-  senderRow.append(senderName, dateSpan);
+  top.append(sender, dateSpan);
 
-  const senderEmail = document.createElement('div');
-  senderEmail.className = 'sender-email';
-  senderEmail.textContent = thread.senderEmail;
+  const subject = document.createElement('div');
+  subject.className = 'm3-row-subject';
+  subject.textContent = thread.subject || '(No subject)';
+
+  const bottom = document.createElement('div');
+  bottom.className = 'm3-row-bottom';
+
+  const preview = document.createElement('span');
+  preview.className = 'm3-row-preview';
+  preview.textContent = thread.summary || thread.snippet || '';
+  bottom.append(preview);
+
+  if (thread.gmailSentAt) {
+    const pill = document.createElement('span');
+    pill.className = 'm3-status-pill sent';
+    pill.textContent = 'Sent';
+    bottom.append(pill);
+  } else if (thread.gmailDraftId || String(thread.draft || '').trim()) {
+    const pill = document.createElement('span');
+    pill.className = 'm3-status-pill draft';
+    pill.textContent = thread.gmailDraftId ? 'Gmail Draft' : 'Draft';
+    bottom.append(pill);
+  } else if (thread.status === 'pending') {
+    const pill = document.createElement('span');
+    pill.className = 'm3-status-pill pending';
+    pill.textContent = 'Pending';
+    bottom.append(pill);
+  } else if (thread.status === 'no_action') {
+    const pill = document.createElement('span');
+    pill.className = 'm3-status-pill';
+    pill.textContent = 'No Action';
+    bottom.append(pill);
+  }
+
+  row.append(top, subject, bottom);
+  row.addEventListener('click', () => openDetail(thread.threadId));
+  return row;
+}
+
+function renderDetailView() {
+  const thread = state.threads.find((t) => t.threadId === selectedThreadId);
+  if (!thread) {
+    closeDetail();
+    return;
+  }
+
+  el.detailView.innerHTML = '';
+
+  // 1. Sticky M3 Detail Top Bar
+  const topbar = document.createElement('header');
+  topbar.className = 'm3-detail-topbar';
+
+  const topbarInner = document.createElement('div');
+  topbarInner.className = 'm3-detail-topbar-inner';
+
+  const backBtn = document.createElement('button');
+  backBtn.type = 'button';
+  backBtn.className = 'm3-icon-btn';
+  backBtn.setAttribute('aria-label', 'Back to list');
+  backBtn.textContent = '←';
+  backBtn.addEventListener('click', closeDetail);
+
+  const statusActions = document.createElement('div');
+  statusActions.className = 'm3-detail-status-actions';
+
+  const pendBtn = document.createElement('button');
+  pendBtn.type = 'button';
+  pendBtn.className = `m3-pill-subtle${thread.status === 'pending' ? ' active-state' : ''}`;
+  pendBtn.textContent = thread.status === 'pending' ? 'Move to Active' : 'Pend';
+
+  const noActionBtn = document.createElement('button');
+  noActionBtn.type = 'button';
+  noActionBtn.className = 'm3-pill-subtle';
+  noActionBtn.textContent = thread.status === 'no_action' ? 'Move to Active' : 'No Action';
+
+  const archiveBtn = document.createElement('button');
+  archiveBtn.type = 'button';
+  archiveBtn.className = 'm3-pill-subtle';
+  archiveBtn.textContent = thread.status === 'archived' ? 'Reopen' : 'Archive';
+
+  statusActions.append(pendBtn, noActionBtn, archiveBtn);
+  topbarInner.append(backBtn, statusActions);
+  topbar.append(topbarInner);
+
+  // 2. Scrollable Body
+  const body = document.createElement('main');
+  body.className = 'm3-detail-body';
+
+  const header = document.createElement('div');
+  header.className = 'm3-detail-header';
+
+  const metaLine = document.createElement('div');
+  metaLine.className = 'm3-detail-meta';
+  metaLine.textContent = `${thread.senderName} <${thread.senderEmail}> · ${formatUkDateTime(thread.dateIso)}`;
 
   const subjectEl = document.createElement('h2');
-  subjectEl.className = 'email-subject';
-  subjectEl.textContent = thread.subject;
+  subjectEl.className = 'm3-detail-subject';
+  subjectEl.textContent = thread.subject || '(No subject)';
 
-  meta.append(senderRow, senderEmail, subjectEl);
-  header.append(avatar, meta);
+  header.append(metaLine, subjectEl);
 
-  // 2. Concise 1-2 sentence Summary + optional original email disclosure
+  // Requires Summary Box
   const summaryBox = document.createElement('div');
-  summaryBox.className = 'summary-box';
+  summaryBox.className = 'm3-requires-box';
 
   const summaryLabel = document.createElement('span');
-  summaryLabel.className = 'summary-label';
+  summaryLabel.className = 'm3-requires-label';
   summaryLabel.textContent = 'Requires';
 
   const summaryText = document.createElement('p');
-  summaryText.className = 'summary-text';
+  summaryText.className = 'm3-requires-text';
   summaryText.textContent = thread.summary;
 
   summaryBox.append(summaryLabel, summaryText);
@@ -235,7 +406,7 @@ function createEmailCard(thread) {
     summaryBox.append(origDetails);
   }
 
-  // 3. Essence / Notes Input (STRICTLY blank by default) + en-GB Voice Dictation
+  // Notes + Dictation
   const notesGroup = document.createElement('div');
   notesGroup.className = 'field-group';
 
@@ -250,12 +421,10 @@ function createEmailCard(thread) {
 
   const dictateBtn = document.createElement('button');
   dictateBtn.type = 'button';
-  dictateBtn.className = 'btn btn-mic';
+  dictateBtn.className = 'btn-mic';
   dictateBtn.dataset.action = 'dictate';
   dictateBtn.setAttribute('aria-pressed', 'false');
-  dictateBtn.textContent = isSpeechRecognitionSupported()
-    ? 'Dictate (en-GB)'
-    : 'Voice (Keyboard)';
+  dictateBtn.textContent = isSpeechRecognitionSupported() ? 'Dictate (en-GB)' : 'Voice (Keyboard)';
 
   notesLabelRow.append(notesLabel, dictateBtn);
 
@@ -266,11 +435,11 @@ function createEmailCard(thread) {
   const notesInput = document.createElement('textarea');
   notesInput.id = notesId;
   notesInput.className = 'field-textarea notes-input';
-  notesInput.rows = 4;
+  notesInput.rows = 3;
   notesInput.lang = 'en-GB';
   notesInput.spellcheck = true;
   notesInput.autocapitalize = 'sentences';
-  notesInput.placeholder = 'Tap Dictate (en-GB) or type brief notes for your reply…';
+  notesInput.placeholder = 'Tap Dictate or type brief notes for Produce Draft…';
   notesInput.value = thread.notes || '';
   notesInput.addEventListener('input', () => {
     thread.notes = notesInput.value;
@@ -279,7 +448,7 @@ function createEmailCard(thread) {
 
   notesGroup.append(notesLabelRow, interimLine, notesInput);
 
-  // 4. Draft Reply Output (STRICTLY blank by default until "Produce Draft" clicked)
+  // Reply Composer
   const draftGroup = document.createElement('div');
   draftGroup.className = 'field-group';
 
@@ -290,7 +459,7 @@ function createEmailCard(thread) {
   const draftId = `draft-${thread.threadId}`;
   draftLabel.htmlFor = draftId;
   draftLabel.className = 'field-label';
-  draftLabel.textContent = 'Draft Reply (British English)';
+  draftLabel.textContent = 'Reply (British English)';
 
   const draftMetaRight = document.createElement('div');
   draftMetaRight.className = 'draft-meta-right';
@@ -299,13 +468,17 @@ function createEmailCard(thread) {
   insertWrapBtn.type = 'button';
   insertWrapBtn.className = 'btn-chip';
   insertWrapBtn.textContent = '+ Greeting & Sign-off';
-  insertWrapBtn.title = 'Add greeting and signature (also added automatically when sending)';
+
+  const copyBtn = document.createElement('button');
+  copyBtn.type = 'button';
+  copyBtn.className = 'btn-chip';
+  copyBtn.textContent = 'Copy';
 
   const draftBadge = document.createElement('span');
   draftBadge.className = 'draft-status-badge';
   updateDraftBadge(draftBadge, thread);
 
-  draftMetaRight.append(insertWrapBtn, draftBadge);
+  draftMetaRight.append(insertWrapBtn, copyBtn, draftBadge);
   draftLabelRow.append(draftLabel, draftMetaRight);
 
   const draftInput = document.createElement('textarea');
@@ -325,56 +498,41 @@ function createEmailCard(thread) {
 
   const draftHint = document.createElement('p');
   draftHint.className = 'field-hint';
-  draftHint.textContent = 'Spellcheck enabled (en-GB) · Greeting & signature are added automatically when saving or sending.';
+  draftHint.textContent = 'Spellcheck enabled (en-GB) · Greeting & signature added automatically when saving or sending.';
 
   draftGroup.append(draftLabelRow, draftInput, draftHint);
+  body.append(header, summaryBox, notesGroup, draftGroup);
 
-  // 5. Per-Thread Actions
-  const actionsBar = document.createElement('div');
-  actionsBar.className = 'card-actions';
+  // 3. Sticky M3 Bottom Action Bar
+  const bottomBar = document.createElement('footer');
+  bottomBar.className = 'm3-detail-bottom-bar';
+
+  const bottomInner = document.createElement('div');
+  bottomInner.className = 'm3-detail-bottom-inner';
+
+  const leftActions = document.createElement('div');
+  leftActions.className = 'm3-action-group-left';
 
   const produceBtn = document.createElement('button');
   produceBtn.type = 'button';
-  produceBtn.className = 'btn btn-primary';
+  produceBtn.className = 'btn btn-secondary';
   produceBtn.textContent = 'Produce Draft';
-
-  const copyBtn = document.createElement('button');
-  copyBtn.type = 'button';
-  copyBtn.className = 'btn btn-secondary';
-  copyBtn.textContent = 'Copy Draft';
 
   const saveDraftBtn = document.createElement('button');
   saveDraftBtn.type = 'button';
-  saveDraftBtn.className = 'btn btn-secondary btn-gmail-draft';
-  saveDraftBtn.textContent = thread.gmailDraftId ? 'Update Gmail Draft' : 'Save to Gmail Drafts';
+  saveDraftBtn.className = 'btn btn-tonal';
+  saveDraftBtn.textContent = thread.gmailDraftId ? 'Update Draft' : 'Save Draft';
 
   const sendBtn = document.createElement('button');
   sendBtn.type = 'button';
   sendBtn.className = 'btn btn-send';
   sendBtn.textContent = thread.gmailSentAt ? 'Send Again' : 'Send Email';
 
-  const statusActions = document.createElement('div');
-  statusActions.className = 'status-actions';
+  leftActions.append(produceBtn, saveDraftBtn);
+  bottomInner.append(leftActions, sendBtn);
+  bottomBar.append(bottomInner);
 
-  const pendBtn = document.createElement('button');
-  pendBtn.type = 'button';
-  pendBtn.className = 'btn btn-ghost btn-pend';
-  pendBtn.textContent = thread.status === 'pending' ? 'Move to Active' : 'Pend';
-
-  const noActionBtn = document.createElement('button');
-  noActionBtn.type = 'button';
-  noActionBtn.className = 'btn btn-ghost';
-  noActionBtn.textContent = thread.status === 'no_action' ? 'Move to Active' : 'No Action Required';
-
-  const archiveBtn = document.createElement('button');
-  archiveBtn.type = 'button';
-  archiveBtn.className = 'btn btn-ghost btn-archive';
-  archiveBtn.textContent = thread.status === 'archived' ? 'Reopen' : 'Archive / Done';
-
-  statusActions.append(pendBtn, noActionBtn, archiveBtn);
-  actionsBar.append(produceBtn, copyBtn, saveDraftBtn, sendBtn, statusActions);
-
-  // Wire up per-card event handlers
+  // Wire handlers
   dictateBtn.addEventListener('click', () => {
     const started = dictation.start({
       threadId: thread.threadId,
@@ -405,15 +563,13 @@ function createEmailCard(thread) {
       },
       onError: (msg) => showToast(msg, 'warn'),
     });
-    if (started) {
-      notesInput.focus();
-    }
+    if (started) notesInput.focus();
   });
 
   produceBtn.addEventListener('click', async () => {
     const notesText = notesInput.value.trim();
     if (!notesText) {
-      showToast('Add brief notes or dictate in Essence / Notes before producing a draft.', 'warn');
+      showToast('Add brief notes or dictate before producing a draft.', 'warn');
       notesInput.focus();
       return;
     }
@@ -441,9 +597,9 @@ function createEmailCard(thread) {
       await persistNow();
 
       if (result.warning) {
-        showToast(`Draft ready (local British English composer used: ${result.warning})`, 'warn');
+        showToast(`Draft ready (local composer: ${result.warning})`, 'warn');
       } else {
-        showToast('British English draft ready for review.', 'success');
+        showToast('British English draft ready.', 'success');
       }
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Unable to produce draft.', 'error');
@@ -456,16 +612,16 @@ function createEmailCard(thread) {
   copyBtn.addEventListener('click', async () => {
     const draftText = draftInput.value.trim();
     if (!draftText) {
-      showToast('No draft text to copy yet. Click Produce Draft first.', 'warn');
+      showToast('Nothing to copy yet.', 'warn');
       return;
     }
     try {
       await navigator.clipboard.writeText(draftText);
-      showToast('Draft copied to clipboard.', 'success');
+      showToast('Reply copied to clipboard.', 'success');
     } catch {
       draftInput.select();
       document.execCommand('copy');
-      showToast('Draft copied to clipboard.', 'success');
+      showToast('Reply copied to clipboard.', 'success');
     }
   });
 
@@ -500,7 +656,7 @@ function createEmailCard(thread) {
   saveDraftBtn.addEventListener('click', async () => {
     const rawDraftText = draftInput.value.trim();
     if (!rawDraftText) {
-      showToast('Generate or write a draft reply before saving to Gmail Drafts.', 'warn');
+      showToast('Write or produce a reply before saving to Gmail Drafts.', 'warn');
       return;
     }
 
@@ -513,14 +669,14 @@ function createEmailCard(thread) {
     thread.draft = draftText;
 
     if (state.mode !== 'gmail' || !state.settings.googleClientId) {
-      showToast('Connect Gmail in Settings to save directly into your Gmail Drafts folder (draft-only, never sent).', 'warn');
+      showToast('Connect Gmail in Settings to save directly to Gmail Drafts.', 'warn');
       openSettingsModal();
       return;
     }
 
     saveDraftBtn.disabled = true;
     const prevLabel = saveDraftBtn.textContent;
-    saveDraftBtn.textContent = 'Saving Draft…';
+    saveDraftBtn.textContent = 'Saving…';
 
     try {
       const saved = await gmailClient.saveToGmailDrafts({
@@ -536,10 +692,10 @@ function createEmailCard(thread) {
 
       thread.gmailDraftId = saved.draftId;
       thread.gmailDraftSavedAt = saved.savedAt;
-      saveDraftBtn.textContent = 'Update Gmail Draft';
+      saveDraftBtn.textContent = 'Update Draft';
       updateDraftBadge(draftBadge, thread);
       await persistNow();
-      showToast('Saved strictly to Gmail Drafts for your manual review.', 'success');
+      showToast('Saved to Gmail Drafts.', 'success');
     } catch (err) {
       saveDraftBtn.textContent = prevLabel;
       showToast(err instanceof Error ? err.message : 'Could not save Gmail draft.', 'error');
@@ -551,7 +707,7 @@ function createEmailCard(thread) {
   sendBtn.addEventListener('click', async () => {
     const rawDraftText = draftInput.value.trim();
     if (!rawDraftText) {
-      showToast('Generate or write a reply before sending.', 'warn');
+      showToast('Write or produce a reply before sending.', 'warn');
       return;
     }
 
@@ -594,8 +750,9 @@ function createEmailCard(thread) {
       thread.gmailSentMessageId = sent.messageId;
       thread.status = 'archived';
       await persistNow();
-      renderAll();
       showToast(`Email sent to ${recipient}.`, 'success');
+      closeDetail();
+      await syncHandledLabel(thread);
     } catch (err) {
       sendBtn.textContent = prevLabel;
       showToast(err instanceof Error ? err.message : 'Could not send email.', 'error');
@@ -608,33 +765,16 @@ function createEmailCard(thread) {
     if (dictation.activeThreadId === thread.threadId) dictation.stop();
     thread.status = thread.status === 'pending' ? 'active' : 'pending';
     await persistNow();
-    renderAll();
-    showToast(
-      thread.status === 'pending' ? 'Moved to Pending.' : 'Returned to All Active.',
-      'info'
-    );
+    showToast(thread.status === 'pending' ? 'Moved to Pending.' : 'Returned to Active.', 'info');
+    closeDetail();
   });
-
-  async function syncHandledLabel(t) {
-    const clientId = state?.settings?.googleClientId;
-    if (!clientId || !t?.threadId || String(t.threadId).startsWith('demo-')) return;
-    const handled = t.status === 'no_action' || t.status === 'archived';
-    try {
-      await gmailClient.setThreadHandledLabel({ clientId, threadId: t.threadId, handled });
-    } catch (err) {
-      console.warn('Could not sync TriMail/Handled label:', err);
-    }
-  }
 
   noActionBtn.addEventListener('click', async () => {
     if (dictation.activeThreadId === thread.threadId) dictation.stop();
     thread.status = thread.status === 'no_action' ? 'active' : 'no_action';
     await persistNow();
-    renderAll();
-    showToast(
-      thread.status === 'no_action' ? 'Marked No Action Required.' : 'Returned to All Active.',
-      'info'
-    );
+    showToast(thread.status === 'no_action' ? 'Marked No Action.' : 'Returned to Active.', 'info');
+    closeDetail();
     await syncHandledLabel(thread);
   });
 
@@ -642,16 +782,12 @@ function createEmailCard(thread) {
     if (dictation.activeThreadId === thread.threadId) dictation.stop();
     thread.status = thread.status === 'archived' ? 'active' : 'archived';
     await persistNow();
-    renderAll();
-    showToast(
-      thread.status === 'archived' ? 'Marked Handled / Archived.' : 'Reopened in All Active.',
-      'info'
-    );
+    showToast(thread.status === 'archived' ? 'Marked Archived.' : 'Reopened in Active.', 'info');
+    closeDetail();
     await syncHandledLabel(thread);
   });
 
-  card.append(header, summaryBox, notesGroup, draftGroup, actionsBar);
-  return card;
+  el.detailView.append(topbar, body, bottomBar);
 }
 
 function updateDraftBadge(badgeEl, thread) {
@@ -671,7 +807,24 @@ function updateDraftBadge(badgeEl, thread) {
 }
 
 function renderThreadList() {
-  const filtered = state.threads.filter((t) => t.status === currentTab);
+  if (currentTab === 'excluded') {
+    el.threadList.hidden = true;
+    el.excludedView.hidden = false;
+    return;
+  }
+
+  el.threadList.hidden = false;
+  el.excludedView.hidden = true;
+
+  const filtered = state.threads.filter((t) => {
+    if (currentTab === 'done') {
+      if (doneFilter === 'no_action') return t.status === 'no_action';
+      if (doneFilter === 'archived') return t.status === 'archived';
+      return t.status === 'no_action' || t.status === 'archived';
+    }
+    return t.status === currentTab;
+  });
+
   el.threadList.innerHTML = '';
 
   if (filtered.length === 0) {
@@ -680,17 +833,14 @@ function renderThreadList() {
     const title = document.createElement('h3');
     const body = document.createElement('p');
     if (currentTab === 'active') {
-      title.textContent = 'All clear in All Active';
+      title.textContent = 'All clear in Active';
       body.textContent = 'No unreplied emails from the past 7 days require a response right now.';
     } else if (currentTab === 'pending') {
       title.textContent = 'No Pending threads';
-      body.textContent = 'Use Pend on any email card to park it here for later review.';
-    } else if (currentTab === 'no_action') {
-      title.textContent = 'No "No Action Required" threads';
-      body.textContent = 'Use No Action Required on any email card that needs no reply or work.';
+      body.textContent = 'Open any email and tap Pend to park it here for later review.';
     } else {
-      title.textContent = 'No Handled / Archived threads yet';
-      body.textContent = 'Threads you mark Archive / Done will appear here.';
+      title.textContent = 'Nothing in Done yet';
+      body.textContent = 'Emails you send, archive, or mark No Action will appear here.';
     }
     empty.append(title, body);
     el.threadList.appendChild(empty);
@@ -699,7 +849,7 @@ function renderThreadList() {
 
   const fragment = document.createDocumentFragment();
   for (const thread of filtered) {
-    fragment.appendChild(createEmailCard(thread));
+    fragment.appendChild(createEmailListRow(thread));
   }
   el.threadList.appendChild(fragment);
 }
@@ -716,17 +866,17 @@ function renderExcludedLog() {
     ? allExcluded
     : allExcluded.filter((item) => !BULK_EXCLUDED_CATEGORIES.has(item.category));
 
-  el.excludedCountBadge.textContent = String(relevantExcluded.length);
+  el.countExcluded.textContent = String(relevantExcluded.length);
 
   const q = excludedFilterQuery.trim().toLowerCase();
   const visible = q
     ? relevantExcluded.filter(
         (item) =>
-          item.senderName.toLowerCase().includes(q) ||
-          item.senderEmail.toLowerCase().includes(q) ||
-          item.subject.toLowerCase().includes(q) ||
-          item.category.toLowerCase().includes(q) ||
-          item.reason.toLowerCase().includes(q)
+          (item.senderName || '').toLowerCase().includes(q) ||
+          (item.senderEmail || '').toLowerCase().includes(q) ||
+          (item.subject || '').toLowerCase().includes(q) ||
+          (item.category || '').toLowerCase().includes(q) ||
+          (item.reason || '').toLowerCase().includes(q)
       )
     : relevantExcluded;
 
@@ -734,10 +884,14 @@ function renderExcludedLog() {
 
   if (visible.length === 0) {
     const li = document.createElement('li');
-    li.className = 'excluded-empty';
-    li.textContent = allExcluded.length === 0
-      ? 'No threads excluded in the current 7-day audit.'
-      : 'No excluded threads match your filter.';
+    li.className = 'empty-state';
+    const h = document.createElement('h3');
+    h.textContent = 'No excluded emails shown';
+    const p = document.createElement('p');
+    p.textContent = allExcluded.length === 0
+      ? 'No threads were excluded in the current 7-day audit.'
+      : 'Try ticking "Show newsletters, eBay & automated alerts" or clearing your search.';
+    li.append(h, p);
     el.excludedList.appendChild(li);
     return;
   }
@@ -745,36 +899,44 @@ function renderExcludedLog() {
   const fragment = document.createDocumentFragment();
   for (const item of visible) {
     const li = document.createElement('li');
-    li.className = 'excluded-item';
+    li.className = 'm3-excluded-card';
 
     const topRow = document.createElement('div');
-    topRow.className = 'excluded-top';
+    topRow.className = 'm3-excluded-top';
+
+    const senderEl = document.createElement('span');
+    senderEl.className = 'm3-excluded-sender';
+    senderEl.textContent = item.senderName || item.senderEmail || 'Unknown sender';
 
     const badge = document.createElement('span');
-    badge.className = 'excluded-category';
+    badge.className = 'm3-excluded-cat';
     badge.textContent = item.category;
 
-    const dateEl = document.createElement('time');
-    dateEl.className = 'excluded-date';
-    dateEl.textContent = formatUkDateTime(item.dateIso);
-
-    topRow.append(badge, dateEl);
+    topRow.append(senderEl, badge);
 
     const subjectEl = document.createElement('div');
-    subjectEl.className = 'excluded-subject';
-    subjectEl.textContent = item.subject;
-
-    const senderEl = document.createElement('div');
-    senderEl.className = 'excluded-sender';
-    senderEl.textContent = item.senderEmail
-      ? `${item.senderName} <${item.senderEmail}>`
-      : item.senderName;
+    subjectEl.className = 'm3-excluded-subject';
+    subjectEl.textContent = item.subject || '(No subject)';
 
     const reasonEl = document.createElement('div');
-    reasonEl.className = 'excluded-reason';
-    reasonEl.textContent = `Reason: ${item.reason}`;
+    reasonEl.className = 'm3-excluded-reason';
+    reasonEl.textContent = `${item.senderEmail ? item.senderEmail + ' · ' : ''}${item.reason}`;
 
-    li.append(topRow, subjectEl, senderEl, reasonEl);
+    const actionsRow = document.createElement('div');
+    actionsRow.className = 'm3-excluded-actions';
+
+    const dateEl = document.createElement('time');
+    dateEl.className = 'm3-excluded-date';
+    dateEl.textContent = formatUkDateTime(item.dateIso);
+
+    const promoteBtn = document.createElement('button');
+    promoteBtn.type = 'button';
+    promoteBtn.className = 'm3-promote-btn';
+    promoteBtn.textContent = 'Move to Active & Reply';
+    promoteBtn.addEventListener('click', () => promoteExcludedThread(item));
+
+    actionsRow.append(dateEl, promoteBtn);
+    li.append(topRow, subjectEl, reasonEl, actionsRow);
     fragment.appendChild(li);
   }
 
@@ -793,7 +955,8 @@ async function runSync({ interactive = true, forceDemo = false } = {}) {
   el.syncErrorBox.hidden = true;
   el.syncErrorBox.textContent = '';
   el.refreshBtn.disabled = true;
-  el.refreshBtn.textContent = 'Syncing…';
+  const refreshLabel = el.refreshBtn.querySelector('span');
+  if (refreshLabel) refreshLabel.textContent = 'Syncing…';
   renderStatusHeader();
 
   try {
@@ -839,7 +1002,8 @@ async function runSync({ interactive = true, forceDemo = false } = {}) {
   } finally {
     isSyncing = false;
     el.refreshBtn.disabled = false;
-    el.refreshBtn.textContent = 'Refresh / Sync Now';
+    const refreshLabel = el.refreshBtn.querySelector('span');
+    if (refreshLabel) refreshLabel.textContent = 'Sync';
     renderAll();
   }
 }
@@ -1021,13 +1185,40 @@ async function init() {
     await persistNow();
   }
 
-  // Tab navigation
+  // Tab navigation (both stat tiles and M3 bottom nav bar)
   for (const btn of el.tabButtons) {
     btn.addEventListener('click', () => {
       currentTab = btn.dataset.tab;
+      if (selectedThreadId) {
+        closeDetail();
+      } else {
+        renderAll();
+      }
+      window.scrollTo({ top: 0, behavior: 'instant' });
+    });
+  }
+
+  // Done sub-filter chips
+  for (const chip of el.doneFilterButtons) {
+    chip.addEventListener('click', () => {
+      doneFilter = chip.dataset.doneFilter;
       renderAll();
     });
   }
+
+  // Browser back button closes detail view cleanly
+  window.addEventListener('popstate', () => {
+    if (selectedThreadId) {
+      closeDetail();
+    }
+  });
+
+  // Escape key closes detail view on desktop
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && selectedThreadId && !el.settingsModal.open) {
+      closeDetail();
+    }
+  });
 
   // Global actions
   el.refreshBtn.addEventListener('click', () => runSync({ interactive: true }));

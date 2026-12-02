@@ -3,106 +3,131 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-  <meta name="theme-color" content="#143d46">
-  <meta name="description" content="Daily Email Triage &amp; Reply Workspace for David McAughtry — British English morning email review PWA.">
+  <meta name="theme-color" content="#ffffff">
+  <meta name="description" content="Tri-Mail — Material Design 3 daily email triage and reply workspace for David McAughtry.">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="Tri-Mail">
-  <title>Tri-Mail — Daily Email Triage &amp; Reply Workspace</title>
+  <title>Tri-Mail — Daily Email Triage</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600;9..144,700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@500;600;700&family=Roboto:wght@400;500;700&display=swap" rel="stylesheet">
   <link rel="manifest" href="./manifest.json">
   <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png">
   <link rel="apple-touch-icon" href="./icons/icon-192.png">
-  <link rel="stylesheet" href="./styles.css?v=2.5">
+  <link rel="stylesheet" href="./styles.css?v=3.0">
   <script src="https://accounts.google.com/gsi/client" async defer></script>
 </head>
 <body>
   <div class="app-shell">
-    <header class="topbar">
-      <div class="topbar-inner">
-        <div class="brand-row">
-          <div class="brand-title-group">
-            <h1 class="app-title">Tri-Mail</h1>
-            <p class="app-subtitle">Daily Reply Workspace · David McAughtry · v2.5</p>
+    <!-- LIST VIEW -->
+    <div id="listView" class="list-view">
+      <header class="m3-topbar">
+        <div class="m3-topbar-inner">
+          <div class="m3-brand">
+            <h1 class="m3-app-title">Tri-Mail</h1>
+            <span class="m3-version-tag">v3.0</span>
           </div>
-          <span class="safety-badge" title="Permitted scopes: gmail.readonly, gmail.compose, gmail.send, gmail.modify">
-            <span class="safety-dot" aria-hidden="true"></span>
-            Draft + Send
-          </span>
+          <div class="m3-top-actions">
+            <button id="refreshBtn" type="button" class="m3-tonal-btn" aria-label="Sync inbox">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
+              <span>Sync</span>
+            </button>
+            <button id="updateAppBtn" type="button" class="m3-icon-btn" title="Check for App Update" aria-label="Check for update">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg>
+            </button>
+            <button id="settingsBtn" type="button" class="m3-icon-btn" title="Setup &amp; Settings" aria-label="Settings">
+              <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+            </button>
+          </div>
         </div>
+      </header>
 
-        <p id="syncStatusText" class="sync-status" aria-live="polite">Loading workspace…</p>
+      <main class="m3-main">
+        <p id="syncStatusText" class="m3-sync-status" aria-live="polite">Loading workspace…</p>
         <div id="syncErrorBox" class="sync-error-box" hidden role="alert"></div>
+        <div id="modeBanner" class="mode-banner" hidden></div>
 
-        <div class="global-actions">
-          <button id="refreshBtn" type="button" class="btn btn-primary btn-sm">Refresh / Sync Now</button>
-          <button id="exportBtn" type="button" class="btn btn-secondary btn-sm">Export Drafts</button>
-          <button id="settingsBtn" type="button" class="btn btn-ghost btn-sm">Setup &amp; Settings</button>
-          <button id="updateAppBtn" type="button" class="btn btn-ghost btn-sm">Check Update</button>
+        <!-- M3 Tonal Stat Tiles -->
+        <section class="m3-stats-grid" aria-label="Queue summary">
+          <button type="button" class="m3-stat-tile active" data-tab="active">
+            <span id="count-active" class="m3-stat-value">0</span>
+            <span class="m3-stat-label">Active</span>
+          </button>
+          <button type="button" class="m3-stat-tile" data-tab="pending">
+            <span id="count-pending" class="m3-stat-value">0</span>
+            <span class="m3-stat-label">Pending</span>
+          </button>
+          <button type="button" class="m3-stat-tile" data-tab="excluded">
+            <span id="count-excluded" class="m3-stat-value">0</span>
+            <span class="m3-stat-label">Excluded</span>
+          </button>
+        </section>
+
+        <!-- Done Sub-Filter Bar (only visible on Done tab) -->
+        <div id="doneSubBar" class="m3-subfilter-bar" hidden>
+          <button type="button" class="m3-filter-chip active" data-done-filter="all">All Done (<span id="count-done-all">0</span>)</button>
+          <button type="button" class="m3-filter-chip" data-done-filter="no_action">No Action (<span id="count-no-action">0</span>)</button>
+          <button type="button" class="m3-filter-chip" data-done-filter="archived">Archived (<span id="count-archived">0</span>)</button>
+          <button id="exportBtn" type="button" class="m3-filter-chip m3-export-chip">Export Drafts</button>
         </div>
 
-        <nav class="tabs" role="tablist" aria-label="Email queue views">
-          <button type="button" class="tab-btn active" role="tab" aria-selected="true" data-tab="active">
-            All Active <span id="count-active" class="tab-count">0</span>
-          </button>
-          <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="pending">
-            Pending <span id="count-pending" class="tab-count">0</span>
-          </button>
-          <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="no_action">
-            No Action <span id="count-no-action" class="tab-count">0</span>
-          </button>
-          <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="archived">
-            Handled / Archived <span id="count-archived" class="tab-count">0</span>
-          </button>
-        </nav>
-      </div>
-    </header>
+        <!-- Inbox / Pending / Done List -->
+        <section id="threadList" class="m3-thread-list" aria-label="Email threads"></section>
 
-    <main class="main-content">
-      <div id="modeBanner" class="mode-banner" hidden></div>
-
-      <section id="threadList" class="thread-list" aria-label="Vetted email threads"></section>
-
-      <section class="audit-section" aria-label="Audited and excluded threads">
-        <details class="audit-details">
-          <summary class="audit-summary">
-            <span class="audit-title-wrap">
-              <strong>Audited &amp; Excluded Threads</strong>
-              <span class="audit-subtitle">Rolling 7-day transparency log</span>
-            </span>
-            <span id="excludedCountBadge" class="audit-count">0</span>
-          </summary>
-
-          <div class="audit-body">
-            <div class="audit-controls">
-              <label for="excludedSearchInput" class="sr-only">Filter excluded threads</label>
-              <input
-                id="excludedSearchInput"
-                type="search"
-                class="audit-search"
-                placeholder="Filter excluded threads by sender, subject, or reason…"
-              >
-              <label class="audit-toggle">
-                <input id="showBulkExcludedCheckbox" type="checkbox">
-                <span>Show newsletters, eBay &amp; automated alerts</span>
-              </label>
-            </div>
-            <ul id="excludedList" class="excluded-list"></ul>
+        <!-- Actionable Excluded View -->
+        <section id="excludedView" class="m3-excluded-view" aria-label="Excluded email threads" hidden>
+          <div class="m3-excluded-controls">
+            <label for="excludedSearchInput" class="sr-only">Filter excluded threads</label>
+            <input
+              id="excludedSearchInput"
+              type="search"
+              class="m3-search-input"
+              placeholder="Search excluded emails by sender, subject, or reason…"
+            >
+            <label class="m3-checkbox-row">
+              <input id="showBulkExcludedCheckbox" type="checkbox">
+              <span>Show newsletters, eBay &amp; automated alerts</span>
+            </label>
           </div>
-        </details>
-      </section>
-    </main>
+          <ul id="excludedList" class="m3-excluded-list"></ul>
+        </section>
+      </main>
 
-    <footer class="app-footer">
-      <p>
-        <strong>Gmail Scopes:</strong> Permitted scopes are restricted to
-        <code>gmail.readonly</code>, <code>gmail.compose</code>, <code>gmail.send</code>, and <code>gmail.modify</code> (label sync only).
-      </p>
-    </footer>
+      <!-- Fixed M3 Bottom Navigation Bar -->
+      <nav class="m3-bottom-nav" role="tablist" aria-label="Primary navigation">
+        <button type="button" class="m3-nav-item active" role="tab" aria-selected="true" data-tab="active">
+          <span class="m3-nav-pill">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="22 12 16 12 14 15 10 15 8 12 2 12"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/></svg>
+          </span>
+          <span class="m3-nav-label">Active</span>
+        </button>
+        <button type="button" class="m3-nav-item" role="tab" aria-selected="false" data-tab="pending">
+          <span class="m3-nav-pill">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+          </span>
+          <span class="m3-nav-label">Pending</span>
+        </button>
+        <button type="button" class="m3-nav-item" role="tab" aria-selected="false" data-tab="excluded">
+          <span class="m3-nav-pill">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/></svg>
+          </span>
+          <span class="m3-nav-label">Excluded</span>
+        </button>
+        <button type="button" class="m3-nav-item" role="tab" aria-selected="false" data-tab="done">
+          <span class="m3-nav-pill">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>
+          </span>
+          <span class="m3-nav-label">Done</span>
+        </button>
+      </nav>
+    </div>
+
+    <!-- FULL-SCREEN M3 DETAIL / REPLY VIEW -->
+    <div id="detailView" class="detail-view" hidden></div>
   </div>
 
+  <!-- Settings Modal -->
   <dialog id="settingsModal" class="settings-modal" aria-labelledby="settingsModalTitle">
     <div class="modal-card">
       <header class="modal-header">
@@ -110,7 +135,7 @@
           <h2 id="settingsModalTitle">Setup &amp; Settings</h2>
           <p class="modal-subtitle">Gmail Connection &amp; British English Preferences</p>
         </div>
-        <button id="closeSettingsBtn" type="button" class="btn-icon" aria-label="Close settings">&times;</button>
+        <button id="closeSettingsBtn" type="button" class="m3-icon-btn" aria-label="Close settings">&times;</button>
       </header>
 
       <div id="connectionStatusPill" class="conn-pill">Preview Mode</div>
@@ -137,7 +162,7 @@
         </div>
 
         <div class="safety-box">
-          <strong>Enforced OAuth Scopes (Read + Drafts + Send):</strong>
+          <strong>Enforced OAuth Scopes (Read + Drafts + Send + Labels):</strong>
           <pre id="scopeListDisplay" class="scope-pre"></pre>
         </div>
 
@@ -169,7 +194,7 @@
             <li>Open <strong>console.cloud.google.com</strong> and create (or select) a project, e.g. <em>Daily Email Triage</em>.</li>
             <li>Go to <strong>APIs &amp; Services → Library</strong> and enable the <strong>Gmail API</strong>.</li>
             <li>Go to <strong>Google Auth Platform → Audience / OAuth consent screen</strong>, choose <strong>External</strong>, keep status in <strong>Testing</strong>, and add David's Gmail address under <strong>Test users</strong>.</li>
-            <li>Under <strong>Data Access / Scopes</strong>, add <code>gmail.readonly</code>, <code>gmail.compose</code>, and <code>gmail.send</code>.</li>
+            <li>Under <strong>Data Access / Scopes</strong>, add <code>gmail.readonly</code>, <code>gmail.compose</code>, <code>gmail.send</code>, and <code>gmail.modify</code>.</li>
             <li>Go to <strong>Clients → Create OAuth client ID → Web application</strong>, add the origin shown above under <strong>Authorised JavaScript origins</strong>, and paste the Client ID into the box above.</li>
           </ol>
         </details>
@@ -184,6 +209,6 @@
 
   <div id="toastContainer" class="toast-container" aria-live="polite" aria-atomic="true"></div>
 
-  <script type="module" src="./js/app.js?v=2.5"></script>
+  <script type="module" src="./js/app.js?v=3.0"></script>
 </body>
 </html>
