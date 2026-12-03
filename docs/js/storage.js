@@ -30,6 +30,7 @@ export function createInitialState() {
     lastMorningAutoSyncDate: '',
     threads: [],
     excludedThreads: [],
+    gmailStyleProfile: null,
     settings: { ...DEFAULT_SETTINGS },
   };
 }

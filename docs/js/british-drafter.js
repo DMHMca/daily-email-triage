@@ -128,7 +128,7 @@ const SIGNOFF_END_RE = /(?:kind\s+regards|best\s+regards|warm\s+regards|best\s+w
  */
 export function ensureGreetingAndSignature(
   bodyText = '',
-  { senderName = '', senderEmail = '', signOffName = 'David McAughtry' } = {}
+  { senderName = '', senderEmail = '', signOffName = 'David McAughtry', includeSignOff = true } = {}
 ) {
   const trimmed = String(bodyText || '').trim();
   if (!trimmed) return '';
@@ -141,13 +141,15 @@ export function ensureGreetingAndSignature(
     result = `${salutation}\n\n${result}`;
   }
 
-  const tail = result.slice(-160);
-  const alreadySignedOff =
-    SIGNOFF_END_RE.test(tail) ||
-    tail.toLowerCase().endsWith(cleanSignOff.toLowerCase());
+  if (includeSignOff) {
+    const tail = result.slice(-160);
+    const alreadySignedOff =
+      SIGNOFF_END_RE.test(tail) ||
+      tail.toLowerCase().endsWith(cleanSignOff.toLowerCase());
 
-  if (!alreadySignedOff) {
-    result = `${result}\n\nKind regards,\n${cleanSignOff}`;
+    if (!alreadySignedOff) {
+      result = `${result}\n\nKind regards,\n${cleanSignOff}`;
+    }
   }
 
   return result;

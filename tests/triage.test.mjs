@@ -19,6 +19,10 @@ import {
   ensureGreetingAndSignature,
 } from '../docs/js/british-drafter.js';
 import { mergeTriagedThreads, buildDraftsExportText } from '../docs/js/storage.js';
+import {
+  extractSenderProfileFromSentMessages,
+  buildDraftMimeMessage,
+} from '../docs/js/gmail-client.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
@@ -276,4 +280,46 @@ test('PWA Assets: Valid manifest.json, Service Worker, and PNG icons exist', () 
   }
 
   assert.ok(fs.existsSync(path.join(ROOT, 'docs', 'sw.js')));
+});
+
+test('Gmail Style & Signature: Detects From header, font, and hyperlinked gmail_signature and builds multipart HTML MIME', () => {
+  const sampleSentHtml =
+    '<div dir="ltr" style="font-family:verdana,sans-serif;font-size:14px;color:#111111;">' +
+    'Hello Sarah,<br><br>Thanks for the update.' +
+    '<div dir="ltr" class="gmail_signature"><div>Kind regards,<br>David McAughtry</div>' +
+    '<div><a href="https://davidphotos.example.co.uk">My Photography Website</a></div></div>' +
+    '</div>';
+
+  const profile = extractSenderProfileFromSentMessages([
+    {
+      headers: [{ name: 'From', value: 'David McAughtry <david@example.co.uk>' }],
+      htmlBody: sampleSentHtml,
+    },
+  ]);
+
+  assert.equal(profile.fromHeader, 'David McAughtry <david@example.co.uk>');
+  assert.equal(profile.fontFamily, 'verdana,sans-serif');
+  assert.equal(profile.fontSize, '14px');
+  assert.match(profile.signatureHtml, /https:\/\/davidphotos\.example\.co\.uk/);
+  assert.match(profile.signatureText, /My Photography Website \(https:\/\/davidphotos\.example\.co\.uk\)/);
+
+  const mime = buildDraftMimeMessage({
+    to: 'sarah@example.co.uk',
+    subject: 'Garden studio drawings',
+    body: 'Dear Sarah,\n\nHappy with the revised drawings.',
+    styleProfile: profile,
+    quote: {
+      senderName: 'Sarah Jenkins',
+      senderEmail: 'sarah@example.co.uk',
+      dateIso: '2026-12-03T08:00:00Z',
+      bodyPreview: 'Could you confirm the cedar cladding?',
+    },
+  });
+
+  assert.match(mime, /^From: David McAughtry <david@example\.co\.uk>/m);
+  assert.match(mime, /Content-Type: multipart\/alternative; boundary="/);
+  assert.match(mime, /Content-Type: text\/html; charset="UTF-8"/);
+  assert.match(mime, /font-family:verdana,sans-serif;font-size:14px/);
+  assert.match(mime, /<a href="https:\/\/davidphotos\.example\.co\.uk">My Photography Website<\/a>/);
+  assert.match(mime, /class="gmail_quote"/);
 });

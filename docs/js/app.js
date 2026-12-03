@@ -3,18 +3,18 @@
  * Owner: David McAughtry
  */
 
-import { ALLOWED_GMAIL_SCOPES } from './safety.js?v=3.0';
-import { triageThreads } from './triage-engine.js?v=3.0';
-import { produceBritishDraft, buildSalutation, ensureGreetingAndSignature } from './british-drafter.js?v=3.0';
-import { buildDemoRawThreads } from './demo-data.js?v=3.0';
-import { SafeGmailClient } from './gmail-client.js?v=3.0';
+import { ALLOWED_GMAIL_SCOPES } from './safety.js?v=3.1';
+import { triageThreads } from './triage-engine.js?v=3.1';
+import { produceBritishDraft, buildSalutation, ensureGreetingAndSignature } from './british-drafter.js?v=3.1';
+import { buildDemoRawThreads } from './demo-data.js?v=3.1';
+import { SafeGmailClient } from './gmail-client.js?v=3.1';
 import {
   loadWorkspaceState,
   saveWorkspaceState,
   mergeTriagedThreads,
   buildDraftsExportText,
-} from './storage.js?v=3.0';
-import { BritishDictationController, isSpeechRecognitionSupported } from './speech.js?v=3.0';
+} from './storage.js?v=3.1';
+import { BritishDictationController, isSpeechRecognitionSupported } from './speech.js?v=3.1';
 
 const gmailClient = new SafeGmailClient();
 const dictation = new BritishDictationController();
@@ -660,14 +660,6 @@ function renderDetailView() {
       return;
     }
 
-    const draftText = ensureGreetingAndSignature(rawDraftText, {
-      senderName: thread.senderName,
-      senderEmail: thread.replyToEmail || thread.senderEmail,
-      signOffName: state.settings.signOffName || 'David McAughtry',
-    });
-    draftInput.value = draftText;
-    thread.draft = draftText;
-
     if (state.mode !== 'gmail' || !state.settings.googleClientId) {
       showToast('Connect Gmail in Settings to save directly to Gmail Drafts.', 'warn');
       openSettingsModal();
@@ -679,15 +671,46 @@ function renderDetailView() {
     saveDraftBtn.textContent = 'Saving…';
 
     try {
+      if (!state.gmailStyleProfile?.signatureHtml) {
+        try {
+          const detected = await gmailClient.detectGmailStyleProfile(state.settings.googleClientId, { interactive: true });
+          if (detected) state.gmailStyleProfile = detected;
+        } catch {
+          // Non-fatal: fall back to default Gmail HTML styling
+        }
+      }
+
+      const hasGmailSig = Boolean(state.gmailStyleProfile?.signatureHtml);
+      const draftText = ensureGreetingAndSignature(rawDraftText, {
+        senderName: thread.senderName,
+        senderEmail: thread.replyToEmail || thread.senderEmail,
+        signOffName: state.settings.signOffName || 'David McAughtry',
+        includeSignOff: !hasGmailSig,
+      });
+      draftInput.value = draftText;
+      thread.draft = draftText;
+
+      const fromHeader =
+        state.gmailStyleProfile?.fromHeader ||
+        (state.userEmail ? `${state.settings.signOffName || 'David McAughtry'} <${state.userEmail}>` : '');
+
       const saved = await gmailClient.saveToGmailDrafts({
         clientId: state.settings.googleClientId,
         threadId: thread.threadId,
+        from: fromHeader,
         to: thread.replyToEmail || thread.senderEmail,
         subject: thread.subject,
         body: draftText,
         inReplyTo: thread.messageIdHeader,
         references: thread.referencesHeader,
         existingDraftId: thread.gmailDraftId,
+        styleProfile: state.gmailStyleProfile,
+        quote: {
+          senderName: thread.senderName,
+          senderEmail: thread.senderEmail,
+          dateIso: thread.dateIso,
+          bodyPreview: thread.bodyPreview || thread.snippet || '',
+        },
       });
 
       thread.gmailDraftId = saved.draftId;
@@ -711,14 +734,6 @@ function renderDetailView() {
       return;
     }
 
-    const draftText = ensureGreetingAndSignature(rawDraftText, {
-      senderName: thread.senderName,
-      senderEmail: thread.replyToEmail || thread.senderEmail,
-      signOffName: state.settings.signOffName || 'David McAughtry',
-    });
-    draftInput.value = draftText;
-    thread.draft = draftText;
-
     if (state.mode !== 'gmail' || !state.settings.googleClientId) {
       showToast('Connect Gmail in Settings to send emails.', 'warn');
       openSettingsModal();
@@ -736,14 +751,45 @@ function renderDetailView() {
     sendBtn.textContent = 'Sending…';
 
     try {
+      if (!state.gmailStyleProfile?.signatureHtml) {
+        try {
+          const detected = await gmailClient.detectGmailStyleProfile(state.settings.googleClientId, { interactive: true });
+          if (detected) state.gmailStyleProfile = detected;
+        } catch {
+          // Non-fatal: fall back to default Gmail HTML styling
+        }
+      }
+
+      const hasGmailSig = Boolean(state.gmailStyleProfile?.signatureHtml);
+      const draftText = ensureGreetingAndSignature(rawDraftText, {
+        senderName: thread.senderName,
+        senderEmail: thread.replyToEmail || thread.senderEmail,
+        signOffName: state.settings.signOffName || 'David McAughtry',
+        includeSignOff: !hasGmailSig,
+      });
+      draftInput.value = draftText;
+      thread.draft = draftText;
+
+      const fromHeader =
+        state.gmailStyleProfile?.fromHeader ||
+        (state.userEmail ? `${state.settings.signOffName || 'David McAughtry'} <${state.userEmail}>` : '');
+
       const sent = await gmailClient.sendReply({
         clientId: state.settings.googleClientId,
         threadId: thread.threadId,
+        from: fromHeader,
         to: recipient,
         subject: thread.subject,
         body: draftText,
         inReplyTo: thread.messageIdHeader,
         references: thread.referencesHeader,
+        styleProfile: state.gmailStyleProfile,
+        quote: {
+          senderName: thread.senderName,
+          senderEmail: thread.senderEmail,
+          dateIso: thread.dateIso,
+          bodyPreview: thread.bodyPreview || thread.snippet || '',
+        },
       });
 
       thread.gmailSentAt = sent.sentAt;
@@ -973,6 +1019,16 @@ async function runSync({ interactive = true, forceDemo = false } = {}) {
       state.lastMorningAutoSyncDate = getLocalDateKey();
       state.threads = mergeTriagedThreads(state.threads, result.activeThreads);
       state.excludedThreads = result.excludedThreads;
+      try {
+        const detectedStyle = await gmailClient.detectGmailStyleProfile(state.settings.googleClientId, {
+          interactive: false,
+        });
+        if (detectedStyle) {
+          state.gmailStyleProfile = detectedStyle;
+        }
+      } catch {
+        // Non-fatal: keep existing style profile or defaults
+      }
       await persistNow();
       showToast(
         `Synced ${result.evaluatedCount} threads: ${result.activeThreads.length} requiring reply, ${result.excludedThreads.length} excluded.`,

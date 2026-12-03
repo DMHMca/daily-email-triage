@@ -8,8 +8,8 @@
  * Strictly NO email-sending capability anywhere in this client.
  */
 
-import { GMAIL_SCOPE_STRING, assertSafeGmailEndpoint, assertSafeScopeString } from './safety.js?v=3.0';
-import { triageThreads, ROLLING_WINDOW_DAYS } from './triage-engine.js?v=3.0';
+import { GMAIL_SCOPE_STRING, assertSafeGmailEndpoint, assertSafeScopeString } from './safety.js?v=3.1';
+import { triageThreads, ROLLING_WINDOW_DAYS } from './triage-engine.js?v=3.1';
 
 export const TRIMAIL_HANDLED_LABEL = 'TriMail/Handled';
 
@@ -59,21 +59,259 @@ export function extractBodyFromPayload(payload) {
 }
 
 /**
- * Builds an RFC 2822 UTF-8 MIME draft reply for Gmail Drafts ONLY.
+ * Extracts text/html body from a Gmail API message payload tree.
  */
-export function buildDraftMimeMessage({ to, subject, body, inReplyTo = '', references = '' }) {
+export function extractHtmlFromPayload(payload) {
+  if (!payload) return '';
+  if (payload.mimeType === 'text/html' && payload.body?.data) {
+    return decodeBase64UrlToUtf8(payload.body.data);
+  }
+  if (Array.isArray(payload.parts)) {
+    for (const part of payload.parts) {
+      if (part.mimeType === 'text/html' && part.body?.data) {
+        return decodeBase64UrlToUtf8(part.body.data);
+      }
+    }
+    for (const part of payload.parts) {
+      const nested = extractHtmlFromPayload(part);
+      if (nested) return nested;
+    }
+  }
+  return '';
+}
+
+function escapeHtml(text = '') {
+  return String(text || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function htmlToPlainText(html = '') {
+  return String(html || '')
+    .replace(/<a\b[^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi, (_, href, label) => {
+      const cleanLabel = String(label || '').replace(/<[^>]+>/g, '').trim();
+      if (!cleanLabel || cleanLabel.toLowerCase() === href.toLowerCase()) return href;
+      return `${cleanLabel} (${href})`;
+    })
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/(?:div|p|tr|li|h[1-6])>/gi, '\n')
+    .replace(/<[^>]+>/g, '')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;/gi, "'")
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+function extractBalancedDivByClass(html, className) {
+  const startRx = new RegExp(`<div\\b[^>]*class=["'][^"']*\\b${className}\\b[^"']*["'][^>]*>`, 'i');
+  const match = startRx.exec(html);
+  if (!match) return '';
+
+  const startIdx = match.index;
+  const tagRx = /<\/?div\b[^>]*>/gi;
+  tagRx.lastIndex = startIdx;
+  let depth = 0;
+  let m;
+  while ((m = tagRx.exec(html)) !== null) {
+    if (m[0].startsWith('</')) {
+      depth -= 1;
+      if (depth === 0) {
+        return html.slice(startIdx, tagRx.lastIndex);
+      }
+    } else {
+      depth += 1;
+    }
+  }
+  return '';
+}
+
+/**
+ * Inspects recent Gmail Sent messages to detect David's exact From header,
+ * HTML font styling, and Gmail signature block automatically.
+ */
+export function extractSenderProfileFromSentMessages(messages = []) {
+  const profile = {
+    fromHeader: '',
+    fontFamily: 'Arial, Helvetica, sans-serif',
+    fontSize: 'small',
+    textColor: '#222222',
+    signatureHtml: '',
+    signatureText: '',
+    detectedAt: new Date().toISOString(),
+  };
+
+  let fontDetected = false;
+
+  for (const msg of messages) {
+    const headers = msg?.payload?.headers || msg?.headers || [];
+    const fromVal = Array.isArray(headers)
+      ? headers.find((h) => String(h.name || '').toLowerCase() === 'from')?.value || ''
+      : headers.From || headers.from || '';
+
+    if (fromVal && (!profile.fromHeader || (fromVal.includes('<') && !profile.fromHeader.includes('<')))) {
+      profile.fromHeader = fromVal.trim();
+    }
+
+    const html = msg?.htmlBody ?? extractHtmlFromPayload(msg?.payload);
+    if (!html) continue;
+
+    if (!profile.signatureHtml) {
+      const sig = extractBalancedDivByClass(html, 'gmail_signature');
+      if (sig) {
+        profile.signatureHtml = sig;
+        profile.signatureText = htmlToPlainText(sig);
+      }
+    }
+
+    if (!fontDetected) {
+      // Strip quoted thread and signature so we inspect the user's own prose styling
+      const quoteIdx = html.search(/class=["'][^"']*gmail_quote/i);
+      const sigIdx = html.search(/class=["'][^"']*gmail_signature/i);
+      const cutAt = [quoteIdx, sigIdx].filter((i) => i > 0).sort((a, b) => a - b)[0];
+      const ownHtml = cutAt ? html.slice(0, cutAt) : html;
+
+      const fontFamMatch = ownHtml.match(/font-family\s*:\s*([^;"']+)/i);
+      const fontFaceMatch = ownHtml.match(/<font[^>]*\bface=["']([^"']+)["']/i);
+      const fontSizeMatch = ownHtml.match(/font-size\s*:\s*([^;"']+)/i);
+      const colorMatch = ownHtml.match(/(?:^|[;\s"'])color\s*:\s*(#[0-9a-f]{3,6}|rgb\([^)]+\))/i);
+
+      if (fontFamMatch?.[1]) {
+        profile.fontFamily = fontFamMatch[1].trim();
+        fontDetected = true;
+      } else if (fontFaceMatch?.[1]) {
+        profile.fontFamily = fontFaceMatch[1].trim();
+        fontDetected = true;
+      }
+      if (fontSizeMatch?.[1]) {
+        profile.fontSize = fontSizeMatch[1].trim();
+      }
+      if (colorMatch?.[1]) {
+        profile.textColor = colorMatch[1].trim();
+      }
+    }
+  }
+
+  return profile;
+}
+
+function formatQuotedHeaderDate(dateIso) {
+  try {
+    const d = new Date(dateIso);
+    if (Number.isNaN(d.getTime())) return '';
+    return new Intl.DateTimeFormat('en-GB', {
+      weekday: 'short',
+      day: 'numeric',
+      month: 'short',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    }).format(d);
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * Builds an RFC 2822 UTF-8 multipart/alternative (plain + Gmail HTML) MIME message
+ * matching the user's detected From header, font, signature, and quoted reply style.
+ */
+export function buildDraftMimeMessage({
+  from = '',
+  to,
+  subject,
+  body,
+  inReplyTo = '',
+  references = '',
+  styleProfile = null,
+  quote = null,
+}) {
   const replySubject = /^re:/i.test(subject || '') ? subject : `Re: ${subject || '(No subject)'}`;
   const encodedSubject = /[^\x20-\x7E]/.test(replySubject)
     ? `=?UTF-8?B?${btoa(unescape(encodeURIComponent(replySubject)))}?=`
     : replySubject;
 
-  const lines = [
+  const fromHeader = String(from || styleProfile?.fromHeader || '').trim();
+  const fontFamily = styleProfile?.fontFamily || 'Arial, Helvetica, sans-serif';
+  const fontSize = styleProfile?.fontSize || 'small';
+  const textColor = styleProfile?.textColor || '#222222';
+  const signatureHtml = String(styleProfile?.signatureHtml || '').trim();
+  const signatureText = String(styleProfile?.signatureText || '').trim();
+
+  const bodyNormalized = String(body || '').replace(/\r\n/g, '\n').trim();
+  const bodyAlreadyHasSig =
+    signatureText &&
+    bodyNormalized.toLowerCase().includes(signatureText.split('\n')[0].trim().toLowerCase());
+
+  // 1. Plain-text part
+  const plainParts = [bodyNormalized];
+  if (signatureText && !bodyAlreadyHasSig) {
+    plainParts.push(`-- \n${signatureText}`);
+  }
+  if (quote?.bodyPreview) {
+    const qDate = formatQuotedHeaderDate(quote.dateIso);
+    const qSender = quote.senderEmail ? `${quote.senderName || ''} <${quote.senderEmail}>`.trim() : (quote.senderName || 'Sender');
+    const quotedLines = String(quote.bodyPreview)
+      .replace(/\r\n/g, '\n')
+      .split('\n')
+      .map((l) => `> ${l}`)
+      .join('\n');
+    plainParts.push(`On ${qDate || 'earlier'}, ${qSender} wrote:\n${quotedLines}`);
+  }
+  const plainBody = plainParts.join('\n\n');
+
+  // 2. HTML part (matches standard Gmail HTML structure & typography)
+  const htmlParagraphs = bodyNormalized
+    .split(/\n{2,}/)
+    .map((para) => {
+      const inner = escapeHtml(para).replace(/\n/g, '<br>');
+      return `<div style="margin:0 0 12px 0;">${inner}</div>`;
+    })
+    .join('');
+
+  let htmlSignature = '';
+  if (signatureHtml && !bodyAlreadyHasSig) {
+    htmlSignature = `<br clear="all"><div class="gmail_signature_prefix">-- </div>${signatureHtml}`;
+  }
+
+  let htmlQuote = '';
+  if (quote?.bodyPreview) {
+    const qDate = escapeHtml(formatQuotedHeaderDate(quote.dateIso) || 'earlier');
+    const qSender = escapeHtml(
+      quote.senderEmail ? `${quote.senderName || ''} <${quote.senderEmail}>`.trim() : (quote.senderName || 'Sender')
+    );
+    const qBodyHtml = escapeHtml(quote.bodyPreview).replace(/\r?\n/g, '<br>');
+    htmlQuote =
+      `<br><div class="gmail_quote">` +
+      `<div dir="ltr" class="gmail_attr">On ${qDate}, ${qSender} wrote:<br></div>` +
+      `<blockquote class="gmail_quote" style="margin:0px 0px 0px 0.8ex;border-left:1px solid rgb(204,204,204);padding-left:1ex">${qBodyHtml}</blockquote>` +
+      `</div>`;
+  }
+
+  const htmlBody =
+    `<div dir="ltr" style="font-family:${escapeHtml(fontFamily)};font-size:${escapeHtml(fontSize)};color:${escapeHtml(textColor)};line-height:1.5;">` +
+    `${htmlParagraphs}${htmlSignature}${htmlQuote}</div>`;
+
+  const boundary = `trimail_alt_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+
+  const lines = [];
+  if (fromHeader) {
+    const encodedFrom = /[^\x20-\x7E]/.test(fromHeader)
+      ? `=?UTF-8?B?${btoa(unescape(encodeURIComponent(fromHeader)))}?=`
+      : fromHeader;
+    lines.push(`From: ${encodedFrom}`);
+  }
+  lines.push(
     `To: ${to}`,
     `Subject: ${encodedSubject}`,
     'MIME-Version: 1.0',
-    'Content-Type: text/plain; charset="UTF-8"',
-    'Content-Transfer-Encoding: 8bit',
-  ];
+    `Content-Type: multipart/alternative; boundary="${boundary}"`
+  );
 
   if (inReplyTo) {
     lines.push(`In-Reply-To: ${inReplyTo}`);
@@ -81,7 +319,23 @@ export function buildDraftMimeMessage({ to, subject, body, inReplyTo = '', refer
     lines.push(`References: ${refChain}`);
   }
 
-  lines.push('', String(body || '').replace(/\r?\n/g, '\r\n'));
+  lines.push(
+    '',
+    `--${boundary}`,
+    'Content-Type: text/plain; charset="UTF-8"',
+    'Content-Transfer-Encoding: 8bit',
+    '',
+    plainBody.replace(/\r?\n/g, '\r\n'),
+    '',
+    `--${boundary}`,
+    'Content-Type: text/html; charset="UTF-8"',
+    'Content-Transfer-Encoding: 8bit',
+    '',
+    htmlBody.replace(/\r?\n/g, '\r\n'),
+    '',
+    `--${boundary}--`
+  );
+
   return lines.join('\r\n');
 }
 
@@ -397,17 +651,50 @@ export class SafeGmailClient {
   }
 
   /**
+   * Reads recent Sent emails (using gmail.readonly) to auto-detect From header,
+   * HTML font styling, and the exact Gmail HTML signature (including hyperlinks).
+   */
+  async detectGmailStyleProfile(clientId, { interactive = false } = {}) {
+    await this.ensureAuthorized(clientId, { interactive });
+    const listResp = await this.safeFetch('/messages?q=in:sent&maxResults=8', { method: 'GET' });
+    const ids = (listResp?.messages || []).map((m) => m.id).filter(Boolean).slice(0, 6);
+    if (ids.length === 0) return null;
+
+    const settled = await Promise.allSettled(
+      ids.map((id) => this.safeFetch(`/messages/${encodeURIComponent(id)}?format=full`, { method: 'GET' }))
+    );
+    const messages = settled
+      .filter((r) => r.status === 'fulfilled' && r.value)
+      .map((r) => r.value);
+
+    if (messages.length === 0) return null;
+    return extractSenderProfileFromSentMessages(messages);
+  }
+
+  /**
    * Saves a reply STRICTLY to the Gmail Drafts folder (creates or updates an existing draft).
    * NEVER sends email.
    */
-  async saveToGmailDrafts({ clientId, threadId, to, subject, body, inReplyTo = '', references = '', existingDraftId = '' }) {
+  async saveToGmailDrafts({
+    clientId,
+    threadId,
+    from = '',
+    to,
+    subject,
+    body,
+    inReplyTo = '',
+    references = '',
+    existingDraftId = '',
+    styleProfile = null,
+    quote = null,
+  }) {
     if (!String(body || '').trim()) {
       throw new Error('Draft reply is blank. Produce a draft before saving to Gmail Drafts.');
     }
 
     await this.ensureAuthorized(clientId, { interactive: true });
 
-    const mime = buildDraftMimeMessage({ to, subject, body, inReplyTo, references });
+    const mime = buildDraftMimeMessage({ from, to, subject, body, inReplyTo, references, styleProfile, quote });
     const raw = encodeUtf8ToBase64Url(mime);
     const payload = {
       message: {
@@ -441,14 +728,25 @@ export class SafeGmailClient {
   /**
    * Sends a reply directly via Gmail API (/messages/send).
    */
-  async sendReply({ clientId, threadId, to, subject, body, inReplyTo = '', references = '' }) {
+  async sendReply({
+    clientId,
+    threadId,
+    from = '',
+    to,
+    subject,
+    body,
+    inReplyTo = '',
+    references = '',
+    styleProfile = null,
+    quote = null,
+  }) {
     if (!String(body || '').trim()) {
       throw new Error('Draft reply is blank. Produce or write a reply before sending.');
     }
 
     await this.ensureAuthorized(clientId, { interactive: true });
 
-    const mime = buildDraftMimeMessage({ to, subject, body, inReplyTo, references });
+    const mime = buildDraftMimeMessage({ from, to, subject, body, inReplyTo, references, styleProfile, quote });
     const raw = encodeUtf8ToBase64Url(mime);
     const payload = {
       raw,
