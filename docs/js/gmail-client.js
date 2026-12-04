@@ -8,8 +8,8 @@
  * Strictly NO email-sending capability anywhere in this client.
  */
 
-import { GMAIL_SCOPE_STRING, assertSafeGmailEndpoint, assertSafeScopeString } from './safety.js?v=3.1';
-import { triageThreads, ROLLING_WINDOW_DAYS } from './triage-engine.js?v=3.1';
+import { GMAIL_SCOPE_STRING, assertSafeGmailEndpoint, assertSafeScopeString } from './safety.js?v=3.2';
+import { triageThreads, ROLLING_WINDOW_DAYS } from './triage-engine.js?v=3.2';
 
 export const TRIMAIL_HANDLED_LABEL = 'TriMail/Handled';
 
@@ -510,7 +510,7 @@ export class SafeGmailClient {
     } while (pageToken && listedThreads.length < 120);
 
     // Load cached thread evaluations by threadId + historyId so unchanged threads take 0ms
-    const cacheKey = `tri_mail_thread_cache_v1_${userEmail}`;
+    const cacheKey = `tri_mail_thread_cache_v2_${userEmail}`;
     let threadCache = {};
     try {
       threadCache = JSON.parse(localStorage.getItem(cacheKey) || '{}');
@@ -533,7 +533,7 @@ export class SafeGmailClient {
     }
 
     const metadataHeaders = [
-      'From', 'To', 'Cc', 'Subject', 'Reply-To', 'List-Unsubscribe', 'List-Id',
+      'From', 'To', 'Cc', 'Delivered-To', 'X-Original-To', 'Subject', 'Reply-To', 'List-Unsubscribe', 'List-Id',
       'Precedence', 'Auto-Submitted', 'X-Autoreply', 'X-Auto-Response-Suppress',
       'Message-ID', 'References',
     ]
@@ -647,6 +647,34 @@ export class SafeGmailClient {
       evaluatedCount: listedThreads.length,
       syncedAt: new Date().toISOString(),
       userEmail,
+    };
+  }
+
+  /**
+   * Fetches full details of a single thread (used when promoting an excluded email to Active).
+   */
+  async fetchSingleThreadFull(clientId, threadId) {
+    if (!threadId || String(threadId).startsWith('demo-')) return null;
+    await this.ensureAuthorized(clientId, { interactive: true });
+    const rawThread = await this.safeFetch(`/threads/${encodeURIComponent(threadId)}?format=full`, { method: 'GET' });
+    const messages = (rawThread?.messages || []).map((msg) => ({
+      id: msg.id,
+      dateMs: Number(msg.internalDate || 0),
+      labels: msg.labelIds || [],
+      headers: msg.payload?.headers || [],
+      snippet: msg.snippet || '',
+      bodyText: extractBodyFromPayload(msg.payload),
+    }));
+    const latest = messages[messages.length - 1];
+    if (!latest) return null;
+    const getH = (name) =>
+      (latest.headers || []).find((h) => String(h.name || '').toLowerCase() === name.toLowerCase())?.value || '';
+    return {
+      latestMessageId: latest.id || '',
+      messageIdHeader: getH('Message-ID') || getH('Message-Id'),
+      referencesHeader: getH('References'),
+      snippet: latest.snippet || '',
+      bodyText: latest.bodyText || '',
     };
   }
 

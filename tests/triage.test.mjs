@@ -323,3 +323,76 @@ test('Gmail Style & Signature: Detects From header, font, and hyperlinked gmail_
   assert.match(mime, /<a href="https:\/\/davidphotos\.example\.co\.uk">My Photography Website<\/a>/);
   assert.match(mime, /class="gmail_quote"/);
 });
+
+test('Triage Engine: Includes direct 1-to-1 emails sent to forwarded/alias addresses (never falsely Not Directly Addressed)', () => {
+  const nowMs = Date.UTC(2026, 11, 4, 8, 0, 0);
+  const userEmail = 'david.primary@gmail.com';
+
+  // Case 1: Personal 1-to-1 email sent to David's custom domain / alias
+  const aliasRes = evaluateThread(
+    {
+      id: 'mark-1',
+      messages: [
+        {
+          id: 'm1',
+          dateMs: nowMs - 3600_000,
+          labels: ['INBOX', 'CATEGORY_PERSONAL'],
+          headers: {
+            From: 'Mark Mckeown <momckeown@gmail.com>',
+            To: 'David McAughtry <david@mcaughtry-photos.co.uk>',
+            Subject: 'Allo',
+          },
+          bodyText: 'Hi David, are you free for coffee next week?',
+        },
+      ],
+    },
+    { userEmail, nowMs }
+  );
+  assert.equal(aliasRes.decision, 'include');
+
+  // Case 2: Multi-recipient email where X-Original-To matches one of the To recipients
+  const deliveredRes = evaluateThread(
+    {
+      id: 'mark-2',
+      messages: [
+        {
+          id: 'm2',
+          dateMs: nowMs - 3600_000,
+          labels: ['INBOX'],
+          headers: {
+            From: 'Mark Mckeown <momckeown@gmail.com>',
+            To: 'david@mcaughtry-photos.co.uk, someoneelse@example.com',
+            'X-Original-To': 'david@mcaughtry-photos.co.uk',
+            Subject: 'Catch up',
+          },
+          bodyText: 'Shall we meet on Friday?',
+        },
+      ],
+    },
+    { userEmail, nowMs }
+  );
+  assert.equal(deliveredRes.decision, 'include');
+
+  // Case 3: True BCC / undisclosed-recipients should still be excluded
+  const bccRes = evaluateThread(
+    {
+      id: 'bcc-1',
+      messages: [
+        {
+          id: 'm3',
+          dateMs: nowMs - 3600_000,
+          labels: ['INBOX'],
+          headers: {
+            From: 'Club Secretary <secretary@club.org>',
+            To: 'undisclosed-recipients:;',
+            Subject: 'December meeting',
+          },
+          bodyText: 'Reminder about the club meeting.',
+        },
+      ],
+    },
+    { userEmail, nowMs }
+  );
+  assert.equal(bccRes.decision, 'exclude');
+  assert.equal(bccRes.category, 'Not Directly Addressed');
+});

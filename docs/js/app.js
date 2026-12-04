@@ -3,18 +3,18 @@
  * Owner: David McAughtry
  */
 
-import { ALLOWED_GMAIL_SCOPES } from './safety.js?v=3.1';
-import { triageThreads } from './triage-engine.js?v=3.1';
-import { produceBritishDraft, buildSalutation, ensureGreetingAndSignature } from './british-drafter.js?v=3.1';
-import { buildDemoRawThreads } from './demo-data.js?v=3.1';
-import { SafeGmailClient } from './gmail-client.js?v=3.1';
+import { ALLOWED_GMAIL_SCOPES } from './safety.js?v=3.2';
+import { triageThreads } from './triage-engine.js?v=3.2';
+import { produceBritishDraft, buildSalutation, ensureGreetingAndSignature } from './british-drafter.js?v=3.2';
+import { buildDemoRawThreads } from './demo-data.js?v=3.2';
+import { SafeGmailClient } from './gmail-client.js?v=3.2';
 import {
   loadWorkspaceState,
   saveWorkspaceState,
   mergeTriagedThreads,
   buildDraftsExportText,
-} from './storage.js?v=3.1';
-import { BritishDictationController, isSpeechRecognitionSupported } from './speech.js?v=3.1';
+} from './storage.js?v=3.2';
+import { BritishDictationController, isSpeechRecognitionSupported } from './speech.js?v=3.2';
 
 const gmailClient = new SafeGmailClient();
 const dictation = new BritishDictationController();
@@ -257,6 +257,25 @@ async function promoteExcludedThread(item) {
   await persistNow();
   showToast(`Moved "${thread.senderName}" to Active — ready to reply.`, 'success');
   openDetail(thread.threadId);
+
+  // If connected to Gmail and body is missing, fetch the full email body in the background
+  if (state.mode === 'gmail' && state.settings.googleClientId && !thread.bodyPreview && !String(thread.threadId).startsWith('demo-')) {
+    try {
+      const full = await gmailClient.fetchSingleThreadFull(state.settings.googleClientId, thread.threadId);
+      if (full) {
+        thread.latestMessageId = full.latestMessageId || thread.latestMessageId;
+        thread.messageIdHeader = full.messageIdHeader || thread.messageIdHeader;
+        thread.referencesHeader = full.referencesHeader || thread.referencesHeader;
+        thread.snippet = full.snippet || thread.snippet;
+        thread.bodyPreview = (full.bodyText || full.snippet || '').slice(0, 2400);
+        if (full.snippet) thread.summary = full.snippet;
+        await persistNow();
+        if (selectedThreadId === thread.threadId) renderDetailView();
+      }
+    } catch {
+      // Non-fatal: user can still reply immediately
+    }
+  }
 }
 
 function createEmailListRow(thread) {

@@ -285,6 +285,7 @@ export function evaluateThread(thread, options = {}) {
     subject,
     dateIso,
     dateMs,
+    snippet: (latest.snippet || bodyClean.slice(0, 280)).trim(),
   };
 
   const exclude = (category, reason) => ({
@@ -363,13 +364,36 @@ export function evaluateThread(thread, options = {}) {
   }
 
   // Rule 6: CC-only or not directly addressed to user
-  if (normalizedUser) {
-    const userInTo = toList.some((addr) => normalizeEmailForCompare(addr.email) === normalizedUser);
-    const userInCc = ccList.some((addr) => normalizeEmailForCompare(addr.email) === normalizedUser);
+  // Guard carefully against false exclusions when emails arrive via forwarded/alias addresses
+  const deliveredToRaw = getHeader(headers, 'Delivered-To');
+  const originalToRaw = getHeader(headers, 'X-Original-To');
+  const knownUserAddresses = new Set();
+  if (normalizedUser) knownUserAddresses.add(normalizedUser);
+  for (const extra of [deliveredToRaw, originalToRaw, ...(Array.isArray(options.userAliases) ? options.userAliases : [])]) {
+    const parsed = parseAddress(extra);
+    if (parsed.email) knownUserAddresses.add(normalizeEmailForCompare(parsed.email));
+  }
+
+  const isKnownUserAddr = (addr) =>
+    Boolean(addr?.email && knownUserAddresses.has(normalizeEmailForCompare(addr.email)));
+  const isUndisclosedOrGroupTo = (raw, list) => {
+    if (/undisclosed[- ]recipients/i.test(raw)) return true;
+    return list.some((a) => /(?:^|[@.])(googlegroups\.com|yahoogroups\.|lists\.|listserv\.)/i.test(a.email || ''));
+  };
+
+  if (knownUserAddresses.size > 0) {
+    const userInTo = toList.some(isKnownUserAddr);
+    const userInCc = ccList.some(isKnownUserAddr);
     if (!userInTo && userInCc) {
       return exclude('CC-Only', 'Your address appears only in CC (not directly addressed in To).');
     }
-    if (!userInTo && toList.length > 0) {
+    const singleDirectAlias =
+      toList.length === 1 &&
+      ccList.length === 0 &&
+      Boolean(toList[0]?.email) &&
+      !isUndisclosedOrGroupTo(toRaw, toList);
+
+    if (!userInTo && !singleDirectAlias && (toList.length > 0 || /undisclosed[- ]recipients/i.test(toRaw))) {
       return exclude('Not Directly Addressed', 'Not directly addressed to you in the To field (group/mailing list or BCC).');
     }
   } else if (toList.length === 0 && ccList.length > 0) {
