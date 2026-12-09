@@ -3,18 +3,18 @@
  * Owner: David McAughtry
  */
 
-import { ALLOWED_GMAIL_SCOPES } from './safety.js?v=3.3';
-import { triageThreads } from './triage-engine.js?v=3.3';
-import { produceBritishDraft, buildSalutation, ensureGreetingAndSignature } from './british-drafter.js?v=3.3';
-import { buildDemoRawThreads } from './demo-data.js?v=3.3';
-import { SafeGmailClient } from './gmail-client.js?v=3.3';
+import { ALLOWED_GMAIL_SCOPES } from './safety.js?v=3.4';
+import { triageThreads } from './triage-engine.js?v=3.4';
+import { produceBritishDraft, buildSalutation, ensureGreetingAndSignature } from './british-drafter.js?v=3.4';
+import { buildDemoRawThreads } from './demo-data.js?v=3.4';
+import { SafeGmailClient } from './gmail-client.js?v=3.4';
 import {
   loadWorkspaceState,
   saveWorkspaceState,
   mergeTriagedThreads,
   buildDraftsExportText,
-} from './storage.js?v=3.3';
-import { BritishDictationController, isSpeechRecognitionSupported } from './speech.js?v=3.3';
+} from './storage.js?v=3.4';
+import { BritishDictationController, isSpeechRecognitionSupported } from './speech.js?v=3.4';
 
 const gmailClient = new SafeGmailClient();
 const dictation = new BritishDictationController();
@@ -1030,7 +1030,8 @@ async function runSync({ interactive = true, forceDemo = false } = {}) {
   el.syncErrorBox.hidden = true;
   el.syncErrorBox.textContent = '';
   el.refreshBtn.disabled = true;
-  el.refreshBtn.classList.add('spinning');
+  const refreshLabel = el.refreshBtn.querySelector('span');
+  if (refreshLabel) refreshLabel.textContent = 'Syncing…';
   renderStatusHeader();
 
   try {
@@ -1086,7 +1087,8 @@ async function runSync({ interactive = true, forceDemo = false } = {}) {
   } finally {
     isSyncing = false;
     el.refreshBtn.disabled = false;
-    el.refreshBtn.classList.remove('spinning');
+    const refreshLabel = el.refreshBtn.querySelector('span');
+    if (refreshLabel) refreshLabel.textContent = 'Sync';
     renderAll();
   }
 }
