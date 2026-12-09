@@ -8,8 +8,8 @@
  * Strictly NO email-sending capability anywhere in this client.
  */
 
-import { GMAIL_SCOPE_STRING, assertSafeGmailEndpoint, assertSafeScopeString } from './safety.js?v=3.2';
-import { triageThreads, ROLLING_WINDOW_DAYS } from './triage-engine.js?v=3.2';
+import { GMAIL_SCOPE_STRING, assertSafeGmailEndpoint, assertSafeScopeString } from './safety.js?v=3.3';
+import { triageThreads, ROLLING_WINDOW_DAYS } from './triage-engine.js?v=3.3';
 
 export const TRIMAIL_HANDLED_LABEL = 'TriMail/Handled';
 

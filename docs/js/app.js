@@ -3,18 +3,18 @@
  * Owner: David McAughtry
  */
 
-import { ALLOWED_GMAIL_SCOPES } from './safety.js?v=3.2';
-import { triageThreads } from './triage-engine.js?v=3.2';
-import { produceBritishDraft, buildSalutation, ensureGreetingAndSignature } from './british-drafter.js?v=3.2';
-import { buildDemoRawThreads } from './demo-data.js?v=3.2';
-import { SafeGmailClient } from './gmail-client.js?v=3.2';
+import { ALLOWED_GMAIL_SCOPES } from './safety.js?v=3.3';
+import { triageThreads } from './triage-engine.js?v=3.3';
+import { produceBritishDraft, buildSalutation, ensureGreetingAndSignature } from './british-drafter.js?v=3.3';
+import { buildDemoRawThreads } from './demo-data.js?v=3.3';
+import { SafeGmailClient } from './gmail-client.js?v=3.3';
 import {
   loadWorkspaceState,
   saveWorkspaceState,
   mergeTriagedThreads,
   buildDraftsExportText,
-} from './storage.js?v=3.2';
-import { BritishDictationController, isSpeechRecognitionSupported } from './speech.js?v=3.2';
+} from './storage.js?v=3.3';
+import { BritishDictationController, isSpeechRecognitionSupported } from './speech.js?v=3.3';
 
 const gmailClient = new SafeGmailClient();
 const dictation = new BritishDictationController();
@@ -39,6 +39,7 @@ const el = {
   exportBtn: document.getElementById('exportBtn'),
   settingsBtn: document.getElementById('settingsBtn'),
   updateAppBtn: document.getElementById('updateAppBtn'),
+  headerActiveCount: document.getElementById('headerActiveCount'),
   tabButtons: Array.from(document.querySelectorAll('[data-tab]')),
   doneSubBar: document.getElementById('doneSubBar'),
   doneFilterButtons: Array.from(document.querySelectorAll('[data-done-filter]')),
@@ -163,6 +164,7 @@ function renderStatusHeader() {
   ).length;
 
   el.countActive.textContent = String(activeCount);
+  if (el.headerActiveCount) el.headerActiveCount.textContent = String(activeCount);
   el.countPending.textContent = String(pendingCount);
   el.countExcluded.textContent = String(relevantExcludedCount);
   el.countDoneAll.textContent = String(noActionCount + archivedCount);
@@ -857,17 +859,20 @@ function renderDetailView() {
 
 function updateDraftBadge(badgeEl, thread) {
   if (thread.gmailSentAt) {
+    badgeEl.hidden = false;
     badgeEl.textContent = 'Sent via Gmail';
     badgeEl.className = 'draft-status-badge saved';
   } else if (thread.gmailDraftId) {
+    badgeEl.hidden = false;
     badgeEl.textContent = 'Saved in Gmail Drafts';
     badgeEl.className = 'draft-status-badge saved';
   } else if (String(thread.draft || '').trim()) {
-    badgeEl.textContent = thread.draftEngine === 'gemini' ? 'Draft ready · Gemini UK' : 'Draft ready · Local UK';
+    badgeEl.hidden = false;
+    badgeEl.textContent = thread.draftEngine === 'gemini' ? 'Draft ready' : 'Draft ready';
     badgeEl.className = 'draft-status-badge ready';
   } else {
-    badgeEl.textContent = 'Blank by default';
-    badgeEl.className = 'draft-status-badge';
+    badgeEl.hidden = true;
+    badgeEl.textContent = '';
   }
 }
 
@@ -895,10 +900,14 @@ function renderThreadList() {
   if (filtered.length === 0) {
     const empty = document.createElement('div');
     empty.className = 'empty-state';
+    const check = document.createElement('div');
+    check.className = 'empty-state-check';
+    check.setAttribute('aria-hidden', 'true');
+    check.textContent = '✓';
     const title = document.createElement('h3');
     const body = document.createElement('p');
     if (currentTab === 'active') {
-      title.textContent = 'All clear in Active';
+      title.textContent = 'All caught up';
       body.textContent = 'No unreplied emails from the past 7 days require a response right now.';
     } else if (currentTab === 'pending') {
       title.textContent = 'No Pending threads';
@@ -907,7 +916,7 @@ function renderThreadList() {
       title.textContent = 'Nothing in Done yet';
       body.textContent = 'Emails you send, archive, or mark No Action will appear here.';
     }
-    empty.append(title, body);
+    empty.append(check, title, body);
     el.threadList.appendChild(empty);
     return;
   }
@@ -920,6 +929,7 @@ function renderThreadList() {
 }
 
 const BULK_EXCLUDED_CATEGORIES = new Set([
+  'Already Answered',
   'Newsletter / Marketing',
   'Automated Alert',
   'eBay Message',
@@ -997,7 +1007,7 @@ function renderExcludedLog() {
     const promoteBtn = document.createElement('button');
     promoteBtn.type = 'button';
     promoteBtn.className = 'm3-promote-btn';
-    promoteBtn.textContent = 'Move to Active & Reply';
+    promoteBtn.textContent = 'Reply →';
     promoteBtn.addEventListener('click', () => promoteExcludedThread(item));
 
     actionsRow.append(dateEl, promoteBtn);
@@ -1020,8 +1030,7 @@ async function runSync({ interactive = true, forceDemo = false } = {}) {
   el.syncErrorBox.hidden = true;
   el.syncErrorBox.textContent = '';
   el.refreshBtn.disabled = true;
-  const refreshLabel = el.refreshBtn.querySelector('span');
-  if (refreshLabel) refreshLabel.textContent = 'Syncing…';
+  el.refreshBtn.classList.add('spinning');
   renderStatusHeader();
 
   try {
@@ -1077,8 +1086,7 @@ async function runSync({ interactive = true, forceDemo = false } = {}) {
   } finally {
     isSyncing = false;
     el.refreshBtn.disabled = false;
-    const refreshLabel = el.refreshBtn.querySelector('span');
-    if (refreshLabel) refreshLabel.textContent = 'Sync';
+    el.refreshBtn.classList.remove('spinning');
     renderAll();
   }
 }
@@ -1299,7 +1307,7 @@ async function init() {
   el.refreshBtn.addEventListener('click', () => runSync({ interactive: true }));
   el.exportBtn.addEventListener('click', exportDraftsToTxt);
   el.settingsBtn.addEventListener('click', openSettingsModal);
-  el.updateAppBtn.addEventListener('click', handleCheckForUpdate);
+  if (el.updateAppBtn) el.updateAppBtn.addEventListener('click', handleCheckForUpdate);
   el.closeSettingsBtn.addEventListener('click', closeSettingsModal);
   el.checkUpdateBtn.addEventListener('click', handleCheckForUpdate);
   el.settingsForm.addEventListener('submit', handleSettingsSave);
