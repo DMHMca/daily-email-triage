@@ -347,6 +347,36 @@ export class SafeGmailClient {
     this.clientId = '';
     this.tokenClient = null;
     this.handledLabelId = '';
+    this._restoreCachedToken();
+  }
+
+  _restoreCachedToken() {
+    try {
+      const saved = JSON.parse(localStorage.getItem('trimail_token_v1') || 'null');
+      if (saved?.accessToken && Number(saved.tokenExpiresAt) > Date.now() + 30_000) {
+        this.accessToken = saved.accessToken;
+        this.tokenExpiresAt = Number(saved.tokenExpiresAt);
+        this.clientId = saved.clientId || '';
+      }
+    } catch {
+      // Ignore storage errors
+    }
+  }
+
+  _persistCachedToken() {
+    try {
+      if (this.accessToken && this.tokenExpiresAt > Date.now()) {
+        localStorage.setItem('trimail_token_v1', JSON.stringify({
+          accessToken: this.accessToken,
+          tokenExpiresAt: this.tokenExpiresAt,
+          clientId: this.clientId,
+        }));
+      } else {
+        localStorage.removeItem('trimail_token_v1');
+      }
+    } catch {
+      // Ignore storage errors
+    }
   }
 
   isSignedIn() {
@@ -364,6 +394,7 @@ export class SafeGmailClient {
     this.accessToken = '';
     this.tokenExpiresAt = 0;
     this.userEmail = '';
+    this._persistCachedToken();
   }
 
   async ensureAuthorized(clientId, { interactive = true } = {}) {
@@ -389,6 +420,7 @@ export class SafeGmailClient {
       this.tokenClient = window.google.accounts.oauth2.initTokenClient({
         client_id: trimmedId,
         scope: GMAIL_SCOPE_STRING,
+        hint: 'd.mcaughtry@gmail.com',
         callback: (response) => {
           if (response.error) {
             reject(new Error(response.error_description || `Google sign-in failed (${response.error}).`));
@@ -400,12 +432,14 @@ export class SafeGmailClient {
               assertSafeScopeString(response.scope);
             } catch (safetyErr) {
               this.accessToken = '';
+              this._persistCachedToken();
               reject(safetyErr);
               return;
             }
           }
           this.accessToken = response.access_token;
           this.tokenExpiresAt = Date.now() + Number(response.expires_in || 3600) * 1000;
+          this._persistCachedToken();
           resolve(this.accessToken);
         },
         error_callback: (err) => {
@@ -415,6 +449,7 @@ export class SafeGmailClient {
 
       this.tokenClient.requestAccessToken({
         prompt: interactive ? '' : 'none',
+        hint: 'd.mcaughtry@gmail.com',
       });
     });
   }
